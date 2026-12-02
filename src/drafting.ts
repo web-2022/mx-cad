@@ -9,7 +9,7 @@ type Adapter = {
  enabled():boolean;
  otherFiles():string[];
  cadSources(scope:string,selected:ReadonlySet<CadEntity>,inFrame:(points:ScreenPoint[])=>boolean):{sources:DxfSource[];warnings:string[]};
- selectCad(point:ScreenPoint):void;
+ selectCad(point:ScreenPoint,additive?:boolean):void;
  cadShapes():{entity:CadEntity;points:DraftPoint[];closed:boolean}[];
 };
 type Projected = {file:DraftFile; entity:DraftEntity; points:ScreenPoint[]; node:SVGElement};
@@ -411,7 +411,7 @@ export function installDrafting(adapter:Adapter) {
      }
      showProperties();queue();
     }
-   }else if(!press.modify&&!press.remove){selected.clear();cadSelection.clear();showProperties();queue();if(viewport.dataset.view3d!=='true')adapter.selectCad(p);}
+   }else if(!press.remove){if(!press.modify){selected.clear();cadSelection.clear();showProperties();queue();}if(viewport.dataset.view3d!=='true')adapter.selectCad(p,press.modify);}
    return;
   }
   e.preventDefault();e.stopImmediatePropagation();if(drag)return;

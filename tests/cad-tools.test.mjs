@@ -22,14 +22,14 @@ test('seleccionar, medir con snap, dibujar y exportar trazos', {timeout:90000},a
       await page.mouse.click(v.x+v.width/2,y);
       if((await page.locator('#selection-info').textContent()).includes('LINE')){picked=true;break;}
     }
-    assert.equal(picked,true);assert.match(await page.locator('#selection-info').textContent(),/100 m/);
+    assert.equal(picked,true);assert.match(await page.locator("#selection-info").textContent(),/100\.000 m/);
     const ends=(await page.locator('.cad-overlay polyline').getAttribute('points')).split(' ').map(pair=>pair.split(',').map(Number));
     const [a,b]=ends;
 
     if(await page.locator('#snap-point').getAttribute('aria-pressed')==='false')await page.locator('#snap-point').click();
     await page.locator('#tool-measure').click();
     await page.mouse.click(v.x+a[0]+2,v.y+a[1]-2);await page.mouse.click(v.x+b[0]-2,v.y+b[1]-2);
-    assert.match(await page.locator('#selection-info').textContent(),/100 m/);
+    assert.match(await page.locator("#selection-info").textContent(),/100\.000 m/);
     await page.locator('#tool-select').click();
     await page.mouse.click(v.x+a[0],v.y+a[1]-(b[0]-a[0])*.5);
     assert.match(await page.locator('#selection-info').textContent(),/POINT/);
@@ -45,7 +45,7 @@ test('seleccionar, medir con snap, dibujar y exportar trazos', {timeout:90000},a
     await page.locator('#snap-line').click();
     await page.mouse.click(v.x+(a[0]+b[0])/2,v.y+a[1]-2);
     await page.mouse.click(v.x+v.width*.6,v.y+v.height*.3);
-    assert.match(await page.locator('#selection-info').textContent(),/\/ 0 \/ 10/);
+    assert.match(await page.locator('#selection-info').textContent(),/\/ 0\.000 \/ 10\.000/);
     await page.locator('#snap-line').click();
     await page.mouse.click(v.x+v.width*.4,v.y+v.height*.32);await page.mouse.click(v.x+v.width*.6,v.y+v.height*.32);
     assert.match(await page.locator('#selection-info').textContent(),/Sesión/);

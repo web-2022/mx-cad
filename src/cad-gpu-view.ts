@@ -3,7 +3,7 @@ import {renderPixelRatio,type RenderQuality} from './render-quality';
 import * as T from 'three';
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
 import {surfacesFromDocument,TriangleIndex,cross,topology,type Surface,type Triangle,type P} from './cad-surfaces';
-import {shapesFromDocument,type Shape} from './geometry';
+import {shapesFromDocument,type Pick,type Shape} from './geometry';
 import {applyByBlockColorInheritance,resolveCadColor,type CadDocument} from './vendor/cad/index';
 type Mode='wire'|'hidden'|'shaded'|'edges'|'transparent';
 interface Appearance {mode:Mode;opacity:number;color?:string|null}
@@ -52,11 +52,55 @@ export class CadGpuView {
   control('surface-isolate').onchange=()=>{if(control('surface-isolate').checked&&this.selected===undefined){control('surface-isolate').checked=false;this.detail.textContent='Selecciona primero una cara del conjunto.';return;}this.isolated=control('surface-isolate').checked?this.components[this.selected!]:undefined;this.updateLines();this.represent();};
   control('surface-points').onchange=()=>{this.showPoints=control('surface-points').checked;if(this.points)this.points.visible=this.showPoints&&this.isolated===undefined;this.queueDraw();};
   control('surface-scope').onchange=()=>{const a=this.selected===undefined?undefined:this.overrides.get(this.selected);control('surface-mode').value=a?.mode??this.mode;control('surface-opacity').value=String(a?.opacity??this.opacity);};
-  this.canvas.addEventListener('pointerdown',e=>this.pointer={x:e.clientX,y:e.clientY});this.canvas.addEventListener('pointerup',e=>{if(e.button!==0||this.action!=='select'||!this.pointer||Math.hypot(e.clientX-this.pointer.x,e.clientY-this.pointer.y)>4)return;const hit=this.hit(e.clientX,e.clientY);this.selected=hit?.owner;this.highlight();const s=hit?this.surfaces[hit.owner]:undefined;this.host.parentElement?.dispatchEvent(new CustomEvent('mx:selectshape',{detail:s?this.shape(s):this.pickLine(e.clientX,e.clientY)}));this.selectionDetail();this.queueDraw();});
+  this.canvas.addEventListener('pointerdown',e=>this.pointer={x:e.clientX,y:e.clientY});this.canvas.addEventListener('pointerup',e=>{if(e.button!==0||this.action!=='select'||!this.pointer||Math.hypot(e.clientX-this.pointer.x,e.clientY-this.pointer.y)>4)return;const pick=this.pick(e.clientX,e.clientY);if(!pick&&e.shiftKey)return;this.selected=pick?.surface;this.highlight();this.mark(pick?.pick);this.host.parentElement?.dispatchEvent(new CustomEvent('mx:selectshape',{detail:pick?{...pick.pick,additive:e.shiftKey}:undefined}));this.selectionDetail();this.queueDraw();});
   this.observer=new ResizeObserver(()=>this.resize());this.observer.observe(host);this.background(false);
  }
- setVisible(visible:boolean){if(!visible){this.selected=undefined;this.isolated=undefined;this.highlight();(this.panel.querySelector('#surface-isolate') as HTMLInputElement).checked=false;}this.panel.hidden=!visible;this.propertiesButton.hidden=!visible;}
- private shape(s:Surface):Shape{return{id:s.id,type:s.entity.type,layer:s.layer,entity:s.entity,points:[],nodes:s.points.slice(0,12),closed:false,origin:'Plano'};}
+ setVisible(visible:boolean){if(!visible){this.selected=undefined;this.isolated=undefined;this.highlight();this.mark();(this.panel.querySelector('#surface-isolate') as HTMLInputElement).checked=false;}this.panel.hidden=!visible;this.propertiesButton.hidden=!visible;}
+ private shape(s:Surface):Shape{return{id:s.id,type:s.entity.type,layer:s.layer,entity:s.entity,points:[],nodes:[],closed:false,origin:'Plano',surface:{points:s.points,triangles:s.triangles}};}
+ /** Screen position (CSS px, relative to the canvas) of a world point. */
+ private screen(p:P){const r=this.canvas.getBoundingClientRect(),v=new T.Vector3(p.x-this.origin.x,p.y-this.origin.y,(p.z??0)-this.origin.z).project(this.camera);return {x:(v.x+1)/2*r.width,y:(1-v.y)/2*r.height,front:v.z>=-1&&v.z<=1};}
+ /** Picking priority: vertex (8 px) → line segment → line entity → surface face. */
+ private pick(x:number,y:number):{pick:Pick;surface?:number}|undefined{
+  const r=this.canvas.getBoundingClientRect(),c={x:x-r.left,y:y-r.top},tolerance=8,near=(p:P)=>{const s=this.screen(p);return s.front?Math.hypot(s.x-c.x,s.y-c.y):Infinity;};
+  const line=this.pickLine(x,y);
+  if(line){
+   if(line.points.length===1)return {pick:{shape:line,kind:'entity',world:true}};
+   let best=tolerance,vertex=-1;line.nodes.forEach((p,i)=>{const d=near(p);if(d<best){best=d;vertex=i;}});
+   if(vertex>=0&&!line.approximate)return {pick:{shape:line,kind:'vertex',index:vertex,world:true}};
+   if(!line.approximate&&line.nodes.length>2){
+    let segment=-1;best=Infinity;const count=line.nodes.length-(line.closed?0:1);
+    for(let i=0;i<count;i++){const a=this.screen(line.nodes[i]),b=this.screen(line.nodes[(i+1)%line.nodes.length]),dx=b.x-a.x,dy=b.y-a.y,den=dx*dx+dy*dy,t=den?Math.max(0,Math.min(1,((c.x-a.x)*dx+(c.y-a.y)*dy)/den)):0,d=Math.hypot(a.x+t*dx-c.x,a.y+t*dy-c.y);if(d<best){best=d;segment=i;}}
+    if(segment>=0)return {pick:{shape:line,kind:'segment',index:segment,world:true}};
+   }
+   return {pick:{shape:line,kind:'entity',world:true}};
+  }
+  const hit=this.hit(x,y);if(!hit)return;
+  const s=this.surfaces[hit.owner],point={x:hit.point.x+this.origin.x,y:hit.point.y+this.origin.y,z:(hit.point.z??0)+this.origin.z};
+  // Nearest vertex of the hit surface in 3D, accepted only if it is within the pixel tolerance on screen.
+  let vertex=-1,best=Infinity;s.points.forEach((p,i)=>{const d=(p.x-point.x)**2+(p.y-point.y)**2+((p.z??0)-point.z)**2;if(d<best){best=d;vertex=i;}});
+  const shape=this.shape(s);
+  if(vertex>=0&&near(s.points[vertex])<=tolerance)return {pick:{shape,kind:'vertex',index:vertex,world:true},surface:hit.owner};
+  return {pick:{shape,kind:'entity',world:true},surface:hit.owner};
+ }
+ private marker:any;
+ /** Yellow marker for a picked vertex or segment (surfaces keep their face highlight). */
+ private mark(pick?:Pick){
+  if(this.marker){this.root.remove(this.marker);this.marker.geometry.dispose();this.marker.material.dispose();this.marker=undefined;}
+  if(!pick||pick.kind==='entity'&&!pick.shape.surface&&pick.shape.points.length>1)return this.markLine(pick);
+  const local=(p:P)=>[p.x-this.origin.x,p.y-this.origin.y,(p.z??0)-this.origin.z];
+  const g=new T.BufferGeometry();
+  if(pick.kind==='vertex'){const p=pick.shape.surface?pick.shape.surface.points[pick.index!]:pick.shape.nodes[pick.index!];g.setAttribute('position',new T.Float32BufferAttribute(local(p),3));this.marker=new T.Points(g,new T.PointsMaterial({color:0xffee75,size:11,sizeAttenuation:false,depthTest:false}));}
+  else if(pick.kind==='segment'){const n=pick.shape.nodes;g.setAttribute('position',new T.Float32BufferAttribute([...local(n[pick.index!]),...local(n[(pick.index!+1)%n.length])],3));this.marker=new T.LineSegments(g,new T.LineBasicMaterial({color:0xffee75,depthTest:false}));}
+  else if(pick.shape.points.length===1){g.setAttribute('position',new T.Float32BufferAttribute(local(pick.shape.points[0]),3));this.marker=new T.Points(g,new T.PointsMaterial({color:0xffee75,size:11,sizeAttenuation:false,depthTest:false}));}
+  else {g.dispose();return;}
+  this.marker.renderOrder=101;this.root.add(this.marker);
+ }
+ private markLine(pick?:Pick){
+  if(!pick)return;
+  const local=(p:P)=>[p.x-this.origin.x,p.y-this.origin.y,(p.z??0)-this.origin.z],pts=pick.shape.points,v:number[]=[];
+  for(let i=0;i<pts.length-(pick.shape.closed?0:1);i++)v.push(...local(pts[i]),...local(pts[(i+1)%pts.length]));
+  const g=new T.BufferGeometry();g.setAttribute('position',new T.Float32BufferAttribute(v,3));this.marker=new T.LineSegments(g,new T.LineBasicMaterial({color:0xffee75,depthTest:false}));this.marker.renderOrder=101;this.root.add(this.marker);
+ }
  isDraftEntityVisible(entity:import('./vendor/cad/core/types').CadEntity){
   return this.isolated===undefined||this.surfaces.some((surface,i)=>surface.entity===entity&&this.visible(i));
  }
@@ -168,12 +212,12 @@ export class CadGpuView {
  zoomWindow(b:{x:number;y:number;width:number;height:number}){const r=this.canvas.getBoundingClientRect(),x=(b.x+b.width/2)/r.width*2-1,y=1-(b.y+b.height/2)/r.height*2,p=new T.Vector3(x,y,0).unproject(this.camera),offset=p.sub(this.orbit.target);this.camera.position.add(offset);this.orbit.target.add(offset);this.zoom(Math.min(r.width/b.width,r.height/b.height));this.orbit.update();}
  background(light:boolean){this.light=light;this.scene.background=new T.Color(light?'#f4f5f7':'#111d31');if(this.doc)this.represent();else this.queueDraw();}
  resize(){const w=this.host.clientWidth,h=this.host.clientHeight;if(!w||!h)return;this.renderer.setSize(w,h,false);const half=(this.camera.top-this.camera.bottom)/2;this.camera.left=-half*w/h;this.camera.right=half*w/h;this.camera.updateProjectionMatrix();this.queueDraw();}
- escape(){if(this.isolated!==undefined){this.isolated=undefined;(this.panel.querySelector('#surface-isolate') as HTMLInputElement).checked=false;this.updateLines();this.represent();}this.selected=undefined;this.highlight();this.pointer=undefined;this.selectionDetail();this.queueDraw();}
+ escape(){if(this.isolated!==undefined){this.isolated=undefined;(this.panel.querySelector('#surface-isolate') as HTMLInputElement).checked=false;this.updateLines();this.represent();}this.selected=undefined;this.highlight();this.mark();this.pointer=undefined;this.selectionDetail();this.queueDraw();}
  private queueDraw(){if(!this.frame&&!this.destroyed)this.frame=requestAnimationFrame(()=>{this.frame=0;this.draw(false);});}
  private applyQuality(full=false){const ratio=renderPixelRatio(devicePixelRatio||1,full?'high':this.quality,this.moving);if(this.renderer.getPixelRatio()!==ratio)this.renderer.setPixelRatio(ratio);this.metrics.pixelRatio=ratio;}
  private interaction(){clearTimeout(this.settle);this.moving=true;this.applyQuality();this.queueDraw();}
  private finishInteraction(){clearTimeout(this.settle);this.settle=window.setTimeout(()=>{this.settle=0;this.moving=false;this.applyQuality();this.queueDraw();},160);}
  draw(full=true){this.applyQuality(full);const started=performance.now();if(this.frame){cancelAnimationFrame(this.frame);this.frame=0;}if(this.destroyed||!this.host.clientWidth||!this.host.clientHeight)return;this.renderer.render(this.scene,this.camera);this.metrics.frames++;this.metrics.lastFrameMs=performance.now()-started;this.metrics.drawCalls=this.renderer.info.render.calls;const inverse=this.camera.quaternion.clone().invert(),axes:any={};for(const [key,v]of [['x',[1,0,0]],['y',[0,1,0]],['z',[0,0,1]]] as const){const p=new T.Vector3(...v).applyQuaternion(inverse);axes[key]={x:p.x,y:p.y};}this.host.parentElement?.dispatchEvent(new CustomEvent('mx:axes',{detail:axes}));}
- private release(){this.selected=undefined;this.highlight();this.clearRepresent();for(const o of [this.lines,this.points])if(o){o.geometry.dispose();o.material.dispose();this.root.remove(o);}this.lines=undefined;this.points=undefined;this.ranges=[];this.edges=[];this.edgeCache.clear();this.index=new TriangleIndex([]);this.sharedPosition=undefined;this.sharedNormal=undefined;this.sharedColor=undefined;}
+ private release(){this.selected=undefined;this.highlight();this.mark();this.clearRepresent();for(const o of [this.lines,this.points])if(o){o.geometry.dispose();o.material.dispose();this.root.remove(o);}this.lines=undefined;this.points=undefined;this.ranges=[];this.edges=[];this.edgeCache.clear();this.index=new TriangleIndex([]);this.sharedPosition=undefined;this.sharedNormal=undefined;this.sharedColor=undefined;}
  destroy(){cancelAnimationFrame(this.projectAppearanceFrame);clearTimeout(this.settle);this.destroyed=true;if(this.frame)cancelAnimationFrame(this.frame);this.release();this.orbit.dispose();this.observer.disconnect();this.renderer.dispose();this.renderer.forceContextLoss();this.canvas.remove();this.panel.remove();this.propertiesButton.remove();}
 }

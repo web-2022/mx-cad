@@ -4,11 +4,14 @@ import {angle,lineAngle} from './measurements';
 import {ShapeIndex} from './shape-index';
 import type { CadViewer } from './vendor/cad/index';
 import { colorFromAci } from './vendor/cad/index';
-import { closest, contains, distance, metrics, segments, shapesFromDocument, validPolygon, type Point, type Shape } from './geometry';
+import { closest, contains, distance, metrics, segments, shapesFromDocument, validPolygon, type Pick, type Point, type Shape } from './geometry';
+import { editableVertices, hoverLabel, renderSelection } from './selection-panel';
+import type { CadEntity } from './vendor/cad/index';
 
 type Mode='select'|'pan'|'measure'|'angle'|'angle-lines'|'line'|'polygon';
-const instructions:Record<Mode,string>={angle:'Ángulo XY: marca extremo, vértice y extremo. Esc limpia.', 'angle-lines':'Ángulo XY: selecciona dos líneas. Esc limpia.',select:'Clic para seleccionar. En archivos de dibujo, arrastra hacia la derecha para contener o hacia la izquierda para cruzar. Mayús alterna y Alt quita. Botón central para mover.',pan:'Arrastra para desplazar el plano. Usa la rueda para hacer zoom.',measure:'Marca dos puntos para medir. Esc cancela.',line:'Marca el inicio y el final de la línea. Esc cancela.',polygon:'Marca los vértices. Enter o clic en el primer vértice cierra. Esc cancela.'};
+const instructions:Record<Mode,string>={angle:'Ángulo XY: marca extremo, vértice y extremo. Esc limpia.', 'angle-lines':'Ángulo XY: selecciona dos líneas. Esc limpia.',select:'Clic: vértice, segmento o entidad (en ese orden de prioridad). Mayús + clic suma o quita. Arrastra a la derecha para contener o a la izquierda para cruzar; Alt quita. Esc limpia.',pan:'Arrastra para desplazar el plano. Usa la rueda para hacer zoom.',measure:'Marca dos puntos para medir. Esc cancela.',line:'Marca el inicio y el final de la línea. Esc cancela.',polygon:'Marca los vértices. Enter o clic en el primer vértice cierra. Esc cancela.'};
 const ns='http://www.w3.org/2000/svg';
+const samePick=(a?:Pick,b?:Pick)=>!!a&&!!b&&a.shape===b.shape&&a.kind===b.kind&&a.index===b.index;
 interface LayerOptions { activeLayer(): string; visible(name: string): boolean; color(name: string): string; layers(): { name: string; color: string; isVisible: boolean }[]; created(name: string): void }
 export class CadTools {
   readonly edits=new EntityEdits();
@@ -19,7 +22,7 @@ export class CadTools {
   private edgeCache=new WeakMap<Shape,ReturnType<typeof segments>>();
   private mode:Mode='select'; private snapPoint=false; private snapLine=false;
   private shapes:Shape[]=[]; private drawings:Shape[]=[]; private pending:Point[]=[];
-  private selected?:Shape; private cursor?:Point; private snapped?:Point;
+  private selected?:Shape; private picks:Pick[]=[]; private hover?:Pick; private cursor?:Point; private snapped?:Point;
   private down?:{x:number;y:number}; private frame=0; private serial=0;
   private svg:SVGSVGElement; private viewport:HTMLElement; private info:HTMLElement;
   constructor(private viewer:CadViewer, private layerOptions: LayerOptions) {
@@ -36,7 +39,7 @@ export class CadTools {
     document.getElementById('snap-point')!.onclick=()=>{this.snapPoint=!this.snapPoint;this.sync();};
     document.getElementById('snap-line')!.onclick=()=>{this.snapLine=!this.snapLine;this.sync();};
     document.getElementById('finish-polygon')!.onclick=()=>this.finish();
-    document.getElementById('undo-drawing')!.onclick=()=>{if(this.pending.length)this.pending.pop();else{const removed=this.drawings.pop();if(removed===this.selected)this.select();}this.redraw();this.sync();};
+    document.getElementById('undo-drawing')!.onclick=()=>{if(this.pending.length)this.pending.pop();else{const removed=this.drawings.pop();if(this.picks.some(p=>p.shape===removed))this.setPicks(this.picks.filter(p=>p.shape!==removed));}this.redraw();this.sync();};
     const actions=document.createElement('div');actions.innerHTML='<button id="undo-property" title="Deshacer cambio de color">↶ Color</button><button id="redo-property" title="Rehacer cambio de color">↷ Color</button>';selection.append(actions);const measureSpace=document.createElement('select');measureSpace.id='measure-space';measureSpace.setAttribute('aria-label','Espacio de medición de ángulos');measureSpace.innerHTML='<option value="xy">Ángulos XY</option><option value="3d">Ángulos espaciales (puntos capturados)</option>';selection.append(measureSpace);
     document.getElementById('undo-property')!.onclick=()=>{if(this.edits.undo())this.changed();};document.getElementById('redo-property')!.onclick=()=>{if(this.edits.redo())this.changed();};
     document.getElementById('save-drawings')!.onclick=()=>this.download();
@@ -55,11 +58,17 @@ export class CadTools {
     },true);
     this.viewport.addEventListener('pointermove',e=>{
       if(this.viewport.dataset.view3d==='true')return;
-      if(this.mode==='select'||this.mode==='pan'||this.frame)return;
+      if(this.mode==='pan'||this.frame)return;
+      if(this.mode==='select'){
+        if(!(e.target instanceof HTMLCanvasElement)||e.buttons||this.viewport.dataset.projectLocked==='true'){if(this.hover){this.hover=undefined;this.redraw();}return;}
+        const raw=this.pointer(e);
+        this.frame=requestAnimationFrame(()=>{this.frame=0;const next=this.pickAt(raw);if(!samePick(next,this.hover)){this.hover=next;this.redraw();}});
+        return;
+      }
       const raw=this.pointer(e);
       this.frame=requestAnimationFrame(()=>{this.frame=0;this.cursor=this.snap(raw);this.redraw();});
     });
-    this.viewport.addEventListener('pointerleave',()=>{this.snapped=undefined;this.cursor=undefined;this.redraw();});
+    this.viewport.addEventListener('pointerleave',()=>{this.snapped=undefined;this.cursor=undefined;this.hover=undefined;this.redraw();});
     window.addEventListener('keydown',e=>{
       if(this.viewport.dataset.projectLocked==='true'&&e.key!=='Escape')return;if(e.key==='Escape'){this.escape();return;}
       if(this.viewport.dataset.view3d==='true')return;
@@ -77,14 +86,17 @@ export class CadTools {
   projectDrawings(){return this.drawings.filter(s=>s.type!=='MEDICION').map(s=>({id:s.id,type:s.type,layer:s.layer,points:s.points,nodes:s.nodes,closed:s.closed,origin:s.origin}));}
   restoreProjectDrawings(drawings:Shape[]){if(!Array.isArray(drawings)||drawings.some(s=>!['LINE','POLIGONO','POLYGON','POLYLINE','LWPOLYLINE'].includes(s.type)||!Array.isArray(s.points)||s.points.length<2||s.points.some(p=>![p.x,p.y,p.z??0].every(Number.isFinite))))throw Error('Trazos de proyecto no válidos.');this.drawings=structuredClone(drawings);this.serial=Math.max(this.serial,...drawings.map(s=>Number(s.id.replace('session-',''))||0));this.redraw();this.sync();}
   sessionDrawings(){return this.drawings.filter(s=>s.type!=='MEDICION').map(s=>({...s,points:s.points.map(p=>drawingPoint(p,this.viewer.renderer.getSourceDocument()))}));}
-  private changed(){const doc=this.viewer.renderer.getSourceDocument(),state=this.viewer.renderer.getViewState(),previous=this.selected,entity=this.selected?.entity;if(this.viewport.dataset.view3d!=='true'){if(doc){this.viewer.renderer.setDocument(doc);this.viewer.renderer.setViewState(state);}this.refresh();}if(entity)this.select(this.viewport.dataset.view3d==='true'?previous:this.shapes.find(s=>s.entity===entity)??previous);this.viewport.dispatchEvent(new CustomEvent('mx:entityedit',{detail:{entity}}));}
-  reset(lazy=false){this.edits.reset();this.angleLabels=[];this.drawings=[];this.pending=[];this.selected=undefined;this.cursor=undefined;this.snapped=undefined;this.setMode('select');if(lazy){this.shapes=[];this.worldShapes.clear();this.index=new ShapeIndex([]);}else this.refresh();this.select();}
+  private changed(entities:(CadEntity|undefined)[]=this.picks.map(p=>p.shape.entity)){const doc=this.viewer.renderer.getSourceDocument(),state=this.viewer.renderer.getViewState(),previous=this.picks;if(this.viewport.dataset.view3d!=='true'){if(doc){this.viewer.renderer.setDocument(doc);this.viewer.renderer.setViewState(state);}this.refresh();}
+    // Shapes are rebuilt after a document change: map each pick to its new shape (same id, else same entity).
+    this.setPicks(previous.map(p=>p.world||p.shape.origin==='Sesión'?p:{...p,shape:this.shapes.find(s=>s.id===p.shape.id&&s.entity===p.shape.entity)??this.shapes.find(s=>s.entity===p.shape.entity)??p.shape}));
+    for(const entity of new Set(entities.filter(Boolean)))this.viewport.dispatchEvent(new CustomEvent('mx:entityedit',{detail:{entity}}));}
+  reset(lazy=false){this.edits.reset();this.angleLabels=[];this.drawings=[];this.pending=[];this.selected=undefined;this.picks=[];this.hover=undefined;this.cursor=undefined;this.snapped=undefined;this.setMode('select');if(lazy){this.shapes=[];this.worldShapes.clear();this.index=new ShapeIndex([]);}else this.refresh();this.select();}
   refresh(){const doc=this.viewer.getDocument(),source=this.viewer.renderer.getSourceDocument();this.shapes=doc?shapesFromDocument(doc):[];
     this.worldShapes=new Map((source?shapesFromDocument(source,{world3D:true}):[]).map(s=>[s.id,s]));
     if(source){const entities=new Map<string,import('./vendor/cad/index').CadEntity>();const visit=(list:import('./vendor/cad/index').CadEntity[])=>{for(const e of list){if(e.handle)entities.set(e.handle.toUpperCase(),e);if(e.attribs)visit(e.attribs);}};visit(source.entities);for(const block of Object.values(source.blocks))visit(block.entities);for(const shape of this.shapes)if(shape.entity?.handle)shape.entity=entities.get(shape.entity.handle.toUpperCase())??shape.entity;}
-    this.index=new ShapeIndex(this.shapes);if(this.selected&&(this.selected.origin==='Plano'||!this.layerOptions.visible(this.selected.layer)))this.select();this.redraw();this.sync();}
+    this.index=new ShapeIndex(this.shapes);this.hover=undefined;const kept=this.picks.filter(p=>p.world||p.shape.origin==='Sesión'&&this.layerOptions.visible(p.shape.layer));if(kept.length!==this.picks.length)this.setPicks(kept);this.redraw();this.sync();}
   selectedEntity(){return this.selected?.rootEntity??this.selected?.entity;}
-  selectAt(x:number,y:number){const r=this.viewer.canvas.getBoundingClientRect();this.click(this.viewer.renderer.screenToWorld({x:x-r.left,y:y-r.top}));}
+  selectAt(x:number,y:number,additive=false){const r=this.viewer.canvas.getBoundingClientRect();this.click(this.viewer.renderer.screenToWorld({x:x-r.left,y:y-r.top}),additive);}
   private pointer(e:PointerEvent){const r=this.viewer.canvas.getBoundingClientRect();return this.viewer.renderer.screenToWorld({x:e.clientX-r.left,y:e.clientY-r.top});}
   private tolerance(){const a=this.viewer.renderer.screenToWorld({x:0,y:0}),b=this.viewer.renderer.screenToWorld({x:10,y:0});return distance(a,b);}
   private snap(p:Point):Point{
@@ -141,7 +153,7 @@ export class CadTools {
   getNavigationMode(){return this.mode;}
   private edges(s:Shape){let e=this.edgeCache.get(s);if(!e){e=segments(s);this.edgeCache.set(s,e);}return e;}
   private candidates(p:Point,r:number){return [...this.index.query(p.x,p.y,r),...this.drawings.filter(s=>this.layerOptions.visible(s.layer))];}
-  private setMode(mode:Mode){this.mode=mode;this.angleFirst=undefined;this.pending=[];this.cursor=undefined;this.snapped=undefined;document.querySelector('.shell')!.classList.toggle('has-selection',mode==='select'&&!!this.selected);this.viewport.classList.toggle('drawing-mode',mode!=='select'&&mode!=='pan');this.sync();this.redraw();this.viewport.dispatchEvent(new CustomEvent('mx:cadmode'));}
+  private setMode(mode:Mode){this.mode=mode;this.angleFirst=undefined;this.pending=[];this.cursor=undefined;this.snapped=undefined;this.hover=undefined;document.querySelector('.shell')!.classList.toggle('has-selection',mode==='select'&&this.picks.length>0);this.viewport.classList.toggle('drawing-mode',mode!=='select'&&mode!=='pan');this.sync();this.redraw();this.viewport.dispatchEvent(new CustomEvent('mx:cadmode'));}
   private sync(){
     for(const mode of ['select','pan','measure','angle','angle-lines','line','polygon'])document.getElementById(`tool-${mode}`)!.setAttribute('aria-pressed',String(this.mode===mode));
     document.getElementById('snap-point')!.setAttribute('aria-pressed',String(this.snapPoint));document.getElementById('snap-line')!.setAttribute('aria-pressed',String(this.snapLine));
@@ -151,16 +163,28 @@ export class CadTools {
     (document.getElementById('undo-property') as HTMLButtonElement).disabled=!this.edits.canUndo;(document.getElementById('redo-property') as HTMLButtonElement).disabled=!this.edits.canRedo;
     document.getElementById('cad-command')!.textContent=instructions[this.mode];
   }
-  private click(raw:Point){
+  /** Picking priority: vertex (or point entity) → segment → whole entity → closed area under the cursor. Tolerance is 8 px at any zoom. */
+  private pickAt(raw:Point):Pick|undefined{
+    const tolerance=this.tolerance()*.8,candidates=this.candidates(raw,tolerance);
+    let best=tolerance,pick:Pick|undefined;
+    for(const s of candidates){
+      if(s.points.length===1){const d=distance(raw,s.points[0]);if(d<best){best=d;pick={shape:s,kind:'entity'};}continue;}
+      if(editableVertices(s))s.nodes.forEach((n,index)=>{const d=distance(raw,n);if(d<best){best=d;pick={shape:s,kind:'vertex',index};}});
+    }
+    if(pick)return pick;
+    best=tolerance;let hit:Shape|undefined,edge=-1;
+    for(const s of [...candidates].reverse())this.edges(s).forEach(([a,b],i)=>{const d=distance(raw,closest(raw,a,b));if(d<best){best=d;hit=s;edge=i;}});
+    if(hit)return editableVertices(hit)&&segments(hit).length>1?{shape:hit,kind:'segment',index:edge}:{shape:hit,kind:'entity'};
+    const inside=this.candidates(raw,0).filter(s=>s.closed&&contains(raw,s)).sort((a,b)=>(metrics(a).area??0)-(metrics(b).area??0))[0];
+    return inside?{shape:inside,kind:'entity'}:undefined;
+  }
+  private click(raw:Point,additive=false){
     if(this.mode==='pan')return;
     if(this.mode==='select'){
-      let best=this.tolerance(),hit:Shape|undefined;
-      for(const s of this.candidates(raw,best).reverse()){
-        let d=s.points.length===1?distance(raw,s.points[0]):Infinity;for(const [a,b]of this.edges(s))d=Math.min(d,distance(raw,closest(raw,a,b)));
-        if(d<best){best=d;hit=s;}
-      }
-      if(!hit)hit=this.candidates(raw,0).filter(s=>s.closed&&contains(raw,s)).sort((a,b)=>(metrics(a).area??0)-(metrics(b).area??0))[0];
-      this.select(hit);this.redraw();return;
+      const pick=this.pickAt(raw);
+      if(additive){if(pick){const at=this.picks.findIndex(p=>samePick(p,pick));this.setPicks(at<0?[...this.picks,pick]:this.picks.filter((_,i)=>i!==at));}}
+      else this.setPicks(pick?[pick]:[]);
+      this.redraw();return;
     }
     if(this.mode==='angle-lines'){
       let hit:Shape|undefined,best=this.tolerance();for(const s of this.candidates(raw,best)){if(s.type!=='LINE'||s.points.length!==2)continue;const d=distance(raw,closest(raw,s.points[0],s.points[1]));if(d<best){best=d;hit=s;}}
@@ -183,36 +207,45 @@ export class CadTools {
     this.drawings.push(s);this.pending=[];this.select(s);
   }
   clearSelection(){this.select();this.redraw();}
-  selectExternal(s?:Shape){this.select(s);}
-  private select(s?:Shape){
-    this.selected=s;this.info.replaceChildren();
-    if(!s){document.querySelector('.shell')!.classList.remove('has-selection');const p=document.createElement('p');p.className='small-note';p.textContent='Selecciona una entidad en el visor.';this.info.append(p);return;}
-    // Ensure properties remain available even when side panels were hidden.
-    document.querySelector('.shell')!.classList.add('has-selection');
-    const unit=document.getElementById('prop-units')!.textContent??'—';
-    const suffix:Record<string,string>={'Metros':'m','Milímetros':'mm','Centímetros':'cm','Kilómetros':'km','Pulgadas':'in','Pies':'ft'};
-    const u=suffix[unit]??'ud';const fmt=(n:number)=>n.toLocaleString('es-PE',{maximumFractionDigits:4});
-    const authored=this.worldShapes.get(s.id)??s,m=metrics(authored);
-    const rows:[string,string][]=[['Tipo',s.type]];
-    if(!s.id.startsWith('surface-'))rows.push(['Representación',s.points.length===1?'Punto':'Líneas']);
-    if(s.points.length>1&&!s.id.startsWith('surface-'))rows.push(['Longitud 3D',`${fmt(m.length3d)} ${u}`]);
-    if(m.area!==undefined&&!s.id.startsWith('surface-'))rows.push(['Área XY',`${fmt(m.area)} ${u}²`]);
-    const weight=s.entity?.lineweight;
-    const lineweight=(weight===undefined||weight===-1)?this.viewer.getDocument()?.layers[s.layer]?.lineweight:weight;
-    if(lineweight!==undefined&&lineweight>=0)rows.push(['Grosor CAD',`${fmt(lineweight/100)} mm`]);
-    if(s.entity?.thickness!==undefined&&s.entity.thickness!==0)rows.push(['Espesor',`${fmt(s.entity.thickness)} ${u}`]);
-    if(s.approximate)rows.push(['Medición','Aproximada']);
-    const dl=document.createElement('dl');for(const [label,value]of rows){const row=document.createElement('div'),dt=document.createElement('dt'),dd=document.createElement('dd');dt.textContent=label;dd.textContent=value;row.append(dt,dd);dl.append(row);}this.info.append(dl);
-    const details=document.createElement('details'),metadata=document.createElement('summary');
-    metadata.textContent='Datos de la entidad';
-    details.append(metadata,`${s.layer} · ${s.entity?.handle??s.entity?.id??s.id} · ${s.origin}`);
-    this.info.append(details);
-    if(s.entity){const e=s.entity,mode=document.createElement('select'),color=document.createElement('input');mode.id='entity-color-mode';mode.setAttribute('aria-label','Modo de color');for(const value of ['BYLAYER','BYBLOCK','EXPLICIT']){const o=document.createElement('option');o.value=value;o.textContent=value;mode.append(o);}mode.value=e.trueColor!==undefined||typeof e.color==='string'?'EXPLICIT':(e.colorIndex??e.color)===0?'BYBLOCK':(e.colorIndex??e.color??256)===256?'BYLAYER':'EXPLICIT';color.type='color';color.id='entity-color';color.setAttribute('aria-label','Color de entidad');color.value=typeof e.trueColor==='number'?'#'+e.trueColor.toString(16).padStart(6,'0'):typeof e.color==='string'&&/^#[0-9a-f]{6}$/i.test(e.color)?e.color:mode.value==='EXPLICIT'?colorFromAci(Number(e.colorIndex??e.color), '#ffffff'):this.layerOptions.color(s.layer);const blockEdit=Object.values(this.viewer.getDocument()?.blocks??{}).some(b=>b.entities.includes(e));if(blockEdit){const warning=document.createElement('p');warning.className='small-note';warning.textContent='Antes de editar: este color pertenece a una definición de bloque y cambiará en todas sus instancias.';this.info.append(warning);}const apply=()=>{this.edits.set(e,{mode:mode.value as 'BYLAYER'|'BYBLOCK'|'EXPLICIT',value:color.value});this.changed();};mode.onchange=apply;color.onchange=()=>{mode.value='EXPLICIT';apply();};const colorLabel=document.createElement('label');colorLabel.textContent='Color ';colorLabel.append(mode,color);this.info.append(colorLabel);}
+  /** Selection coming from the 3D view: a Shape (whole entity) or a Pick, optionally additive (Shift). */
+  selectExternal(detail?:Shape|(Pick&{additive?:boolean})){
+    if(!detail){this.setPicks([]);return;}
+    const pick:Pick='kind'in detail&&'shape'in detail?{shape:detail.shape,kind:detail.kind,index:detail.index,world:detail.world}:{shape:detail as Shape,kind:'entity',world:true};
+    const additive='additive'in detail&&!!detail.additive;
+    if(additive){const at=this.picks.findIndex(p=>samePick(p,pick));this.setPicks(at<0?[...this.picks,pick]:this.picks.filter((_,i)=>i!==at));}else this.setPicks([pick]);
+  }
+  private select(s?:Shape){this.setPicks(s?[{shape:s,kind:'entity'}]:[]);}
+  private authored(p:Pick){return p.world||p.shape.origin==='Sesión'?p.shape:this.worldShapes.get(p.shape.id)??p.shape;}
+  private unitSuffix(){const unit=document.getElementById('prop-units')!.textContent??'—';return ({'Metros':'m','Milímetros':'mm','Centímetros':'cm','Kilómetros':'km','Pulgadas':'in','Pies':'ft'} as Record<string,string>)[unit]??'ud';}
+  private setPicks(picks:Pick[]){
+    this.picks=picks;this.selected=picks.at(-1)?.shape;
+    const shell=document.querySelector('.shell')!;shell.classList.toggle('has-selection',picks.length>0);
+    renderSelection(this.info,picks,{
+      unit:this.unitSuffix(),activeLayer:this.layerOptions.activeLayer(),
+      authored:p=>this.authored(p),
+      layers:()=>this.layerOptions.layers().map(l=>l.name),
+      colorEditor:shapes=>this.colorEditor(shapes),
+      selectWhole:p=>{this.setPicks([{shape:p.shape,kind:'entity',world:p.world}]);this.redraw();},
+      setLayer:(shapes,layer)=>{for(const s of shapes)if(s.origin==='Sesión')s.layer=layer;this.setPicks(this.picks);this.redraw();this.sync();},
+      moveVertex:(shape,index,point)=>{if(shape.origin!=='Sesión')return;shape.points[index]={...point};if(shape.nodes!==shape.points)shape.nodes[index]={...point};this.edgeCache.delete(shape);this.setPicks(this.picks);this.redraw();},
+    });
     (document.getElementById('undo-property') as HTMLButtonElement).disabled=!this.edits.canUndo;(document.getElementById('redo-property') as HTMLButtonElement).disabled=!this.edits.canRedo;
-    const heading=document.createElement('div');heading.className='property-heading';heading.textContent='COORDENADAS DEL DIBUJO · X / Y / Z';this.info.append(heading);
-    const coords=document.createElement('div');coords.className='vertex-list';
-    for(const [i,p]of (this.worldShapes.get(s.id)??s).nodes.entries()){const row=document.createElement('div');row.textContent=`${i+1}   ${fmt(p.x)} / ${fmt(p.y)} / ${fmt(p.z??0)}`;coords.append(row);}this.info.append(coords);
-    if(s.origin==='Sesión'){const note=document.createElement('p');note.className='small-note';note.textContent='Trazo temporal. Descarga DXF para conservarlo; no modifica el plano original.';this.info.append(note);}
+  }
+  /** Entity color (BYLAYER / BYBLOCK / RGB). Applies to every selected file entity; session traces use their layer color. */
+  private colorEditor(shapes:Shape[]):HTMLElement|undefined{
+    const entities=[...new Set(shapes.map(s=>s.entity).filter((e):e is CadEntity=>!!e))];
+    if(!entities.length){const swatch=document.createElement('span');swatch.className='prop-swatch';const colors=new Set(shapes.map(s=>this.layerOptions.color(s.layer)));swatch.style.background=colors.size===1?[...colors][0]:'transparent';swatch.title='Color del layer';swatch.textContent=colors.size===1?'':'Varios';return swatch;}
+    const e=entities[0],wrap=document.createElement('span'),mode=document.createElement('select'),color=document.createElement('input');wrap.className='prop-color';
+    mode.id='entity-color-mode';mode.setAttribute('aria-label','Modo de color');for(const value of ['BYLAYER','BYBLOCK','EXPLICIT']){const o=document.createElement('option');o.value=value;o.textContent=value==='EXPLICIT'?'RGB':value;mode.append(o);}
+    const modeOf=(x:CadEntity)=>x.trueColor!==undefined||typeof x.color==='string'?'EXPLICIT':(x.colorIndex??x.color)===0?'BYBLOCK':(x.colorIndex??x.color??256)===256?'BYLAYER':'EXPLICIT';
+    mode.value=modeOf(e);if(entities.some(x=>modeOf(x)!==mode.value))mode.value='';
+    color.type='color';color.id='entity-color';color.setAttribute('aria-label','Color de entidad');
+    color.value=typeof e.trueColor==='number'?'#'+e.trueColor.toString(16).padStart(6,'0'):typeof e.color==='string'&&/^#[0-9a-f]{6}$/i.test(e.color)?e.color:modeOf(e)==='EXPLICIT'?colorFromAci(Number(e.colorIndex??e.color),'#ffffff'):this.layerOptions.color(shapes[0].layer);
+    const blocks=Object.values(this.viewer.getDocument()?.blocks??{});
+    if(entities.some(x=>blocks.some(b=>b.entities.includes(x))))wrap.title='Este color pertenece a una definición de bloque y cambiará en todas sus instancias.';
+    const apply=()=>{if(!mode.value)return;for(const x of entities)this.edits.set(x,{mode:mode.value as 'BYLAYER'|'BYBLOCK'|'EXPLICIT',value:color.value});this.changed(entities);};
+    mode.onchange=apply;color.onchange=()=>{mode.value='EXPLICIT';apply();};
+    wrap.append(mode,color);return wrap;
   }
   redraw(){
     this.svg.replaceChildren();
@@ -226,8 +259,26 @@ export class CadTools {
       if(s.type==='MEDICION')node.setAttribute('stroke-dasharray','6 4');this.svg.append(node);
       if(s.type==='MEDICION'){const a=screen[0],b=screen.at(-1)!;const label=document.createElementNS(ns,'text');label.setAttribute('x',String((a.x+b.x)/2+8));label.setAttribute('y',String((a.y+b.y)/2-8));label.setAttribute('fill','#ffee75');label.setAttribute('stroke','#172642');label.setAttribute('stroke-width','3');label.setAttribute('paint-order','stroke');label.setAttribute('font-size','12');const unit:Record<string,string>={'Metros':'m','Milímetros':'mm','Centímetros':'cm','Kilómetros':'km','Pulgadas':'in','Pies':'ft'};label.textContent='XY · '+metrics(s).length.toFixed(3)+' '+(unit[document.getElementById('prop-units')!.textContent??'']??'ud');this.svg.append(label);}
     };
-    for(const s of this.drawings)if(this.layerOptions.visible(s.layer))draw(s,s===this.selected);
-    if(this.selected?.origin==='Plano')draw(this.selected,true);
+    const entityPicked=(s:Shape)=>this.picks.some(p=>p.kind==='entity'&&p.shape===s);
+    for(const s of this.drawings)if(this.layerOptions.visible(s.layer))draw(s,entityPicked(s));
+    for(const p of this.picks)if(p.kind==='entity'&&p.shape.origin==='Plano'&&!p.world)draw(p.shape,true);
+    // Segment and vertex picks: thick segment / square marker over the entity.
+    const screen=(q:Point)=>this.viewer.renderer.worldToScreen(q);
+    const mark=(p:Pick,color:string,hover:boolean)=>{
+      if(p.world)return;
+      if(p.kind==='segment'){const [a,b]=[p.shape.nodes[p.index!],p.shape.nodes[(p.index!+1)%p.shape.nodes.length]].map(screen),l=document.createElementNS(ns,'line');l.setAttribute('x1',String(a.x));l.setAttribute('y1',String(a.y));l.setAttribute('x2',String(b.x));l.setAttribute('y2',String(b.y));l.setAttribute('stroke',color);l.setAttribute('stroke-width',hover?'3':'5');l.setAttribute('stroke-linecap','round');if(hover)l.setAttribute('stroke-dasharray','6 4');this.svg.append(l);return;}
+      if(p.kind==='vertex'){const c=screen(p.shape.nodes[p.index!]),r=document.createElementNS(ns,'rect');r.setAttribute('x',String(c.x-6));r.setAttribute('y',String(c.y-6));r.setAttribute('width','12');r.setAttribute('height','12');r.setAttribute('fill',hover?'none':color+'55');r.setAttribute('stroke',color);r.setAttribute('stroke-width','2');this.svg.append(r);return;}
+      if(!hover)return;
+      const pts=p.shape.points.map(screen);
+      if(pts.length===1){const c=document.createElementNS(ns,'circle');c.setAttribute('cx',String(pts[0].x));c.setAttribute('cy',String(pts[0].y));c.setAttribute('r','8');c.setAttribute('fill','none');c.setAttribute('stroke',color);c.setAttribute('stroke-width','2');this.svg.append(c);return;}
+      const path=document.createElementNS(ns,'path');path.setAttribute('d','M'+pts.map(q=>`${q.x},${q.y}`).join('L')+(p.shape.closed?'Z':''));path.setAttribute('fill','none');path.setAttribute('stroke',color);path.setAttribute('stroke-width','2');path.setAttribute('stroke-dasharray','6 4');this.svg.append(path);
+    };
+    for(const p of this.picks)mark(p,'#ffee75',false);
+    if(this.mode==='select'&&this.hover&&!this.picks.some(p=>samePick(p,this.hover))){
+      mark(this.hover,'#69d2f5',true);
+      const anchor=this.hover.kind==='segment'?this.hover.shape.nodes[this.hover.index!]:this.hover.kind==='vertex'?this.hover.shape.nodes[this.hover.index!]:this.hover.shape.points[0];
+      if(anchor){const at=screen(anchor),t=document.createElementNS(ns,'text');t.setAttribute('x',String(at.x+12));t.setAttribute('y',String(at.y-10));t.setAttribute('fill','#69d2f5');t.setAttribute('stroke','#172642');t.setAttribute('stroke-width','3');t.setAttribute('paint-order','stroke');t.setAttribute('font-size','11');t.setAttribute('class','cad-hover-label');t.textContent=hoverLabel(this.hover,this.authored(this.hover));this.svg.append(t);}
+    }
     if(this.pending.length)draw({id:'preview',type:this.mode==='measure'?'MEDICION':'preview',layer:'',origin:'Sesión',points:[...this.pending,...this.cursor?[this.cursor]:[]],nodes:[],closed:this.mode==='polygon'});
     for(const a of this.angleLabels){const p=this.viewer.renderer.worldToScreen(a.p),t=document.createElementNS(ns,'text');t.setAttribute('x',String(p.x+8));t.setAttribute('y',String(p.y-8));t.setAttribute('fill','#ffee75');t.setAttribute('font-size','12');t.textContent=a.label;this.svg.append(t);}
     if(this.snapped){const p=this.viewer.renderer.worldToScreen(this.snapped);const r=document.createElementNS(ns,'rect');r.setAttribute('x',String(p.x-5));r.setAttribute('y',String(p.y-5));r.setAttribute('width','10');r.setAttribute('height','10');r.setAttribute('fill','none');r.setAttribute('stroke','#69f5b6');r.setAttribute('stroke-width','2');this.svg.append(r);}
@@ -246,5 +297,3 @@ export class CadTools {
     out.push(0,'ENDSEC',0,'EOF');const url=URL.createObjectURL(new Blob([out.join('\n')+'\n'],{type:'application/dxf'}));const a=document.createElement('a');a.href=url;a.download='mx-cad-trazos.dxf';a.click();setTimeout(()=>URL.revokeObjectURL(url),10000);
   }
 }
-
-

@@ -1,7 +1,9 @@
 import {planarPoint,insertedPoint} from './world-geometry.ts';
 import type { CadDocument, CadEntity, CadPoint3D } from './vendor/cad/index';
 export type Point = CadPoint3D;
-export interface Shape { id: string; type: string; layer: string; points: Point[]; nodes: Point[]; closed: boolean; origin: 'Plano' | 'Sesión'; approximate?: boolean; entity?: CadEntity; parentStyle?:CadEntity; rootEntity?:CadEntity; color?: string }
+export interface Shape { id: string; type: string; layer: string; points: Point[]; nodes: Point[]; closed: boolean; origin: 'Plano' | 'Sesión'; approximate?: boolean; entity?: CadEntity; parentStyle?:CadEntity; rootEntity?:CadEntity; color?: string; surface?: {points:Point[]; triangles:number[]} }
+/** What was picked: the whole entity, one segment or one vertex. `world` marks shapes already in authored 3D coordinates. */
+export interface Pick { shape: Shape; kind: 'entity'|'segment'|'vertex'; index?: number; world?: boolean }
 export const distance = (a: Point, b: Point) => Math.hypot(b.x-a.x,b.y-a.y);
 export function closest(p: Point, a: Point, b: Point): Point {
   const dx=b.x-a.x,dy=b.y-a.y,den=dx*dx+dy*dy;

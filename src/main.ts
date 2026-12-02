@@ -541,7 +541,7 @@ const draftingCadFiles=()=>bim&&'draftCadFiles' in bim
  : documentModel?[{doc:documentModel,name:currentName,visible:draftVisibleCad}]:[];
 installDrafting({
  otherFiles:()=>project.visibleFileNames(),
- selectCad:p=>tools?.selectAt(p.x,p.y),
+ selectCad:(p,additive)=>tools?.selectAt(p.x,p.y,additive),
  enabled:()=>!controller&&!projectBusy&&!selectedSheet&&!el('viewport').classList.contains('file-view-hidden'),
  project:projectDraftPoint,
  cadSources:(scope,selected,inFrame)=>{
