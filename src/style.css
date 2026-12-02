@@ -290,3 +290,16 @@ button:disabled{opacity:.35;cursor:default}
 .dm-legend-limits input { width:100%; min-width:0; }
 .dm-legend-interval { margin:6px 0; }
 .dm-overview-filter input[hidden] { display:none; }
+/* Panel de propiedades de la selección: secciones plegables para diseño minero */
+.selection-properties .prop-title{font-size:12px;margin:0 0 8px;color:#ffee75;font-weight:700;overflow-wrap:anywhere}
+.selection-properties .prop-group{border-top:1px solid #ffffff12;padding:6px 0 2px}
+.selection-properties .prop-group>summary{cursor:pointer;font-size:9px;letter-spacing:.6px;text-transform:uppercase;color:var(--gold);font-weight:750;padding:4px 0}
+.selection-properties .prop-group dl{margin:2px 0 8px}
+.selection-properties .prop-group dl>div{padding:6px 0;align-items:center}
+.selection-properties dd{font-variant-numeric:tabular-nums;max-width:150px}
+.selection-properties dd select,.selection-properties dd input[type=number]{max-width:140px;width:100%;padding:3px 5px;background:#192844;color:#eef3fa;border:1px solid #536177;border-radius:4px;font:inherit;text-align:right}
+.selection-properties .prop-color{display:inline-flex;gap:5px;align-items:center}.selection-properties .prop-color select{width:auto}
+.selection-properties .prop-color input[type=color]{width:26px;height:20px;padding:0;border:1px solid #536177;background:none}
+.selection-properties .prop-swatch{display:inline-block;min-width:20px;height:14px;border:1px solid #536177;border-radius:3px;font-size:9px}
+.selection-properties .prop-copy{margin:4px 6px 6px 0;font-size:10px;padding:4px 8px}
+.selection-properties .vertex-list{margin-top:4px}
