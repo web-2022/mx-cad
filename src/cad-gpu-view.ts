@@ -62,7 +62,9 @@ export class CadGpuView {
  /** Picking priority: vertex (8 px) → line segment → line entity → surface face. */
  private pick(x:number,y:number):{pick:Pick;surface?:number}|undefined{
   const r=this.canvas.getBoundingClientRect(),c={x:x-r.left,y:y-r.top},tolerance=8,near=(p:P)=>{const s=this.screen(p);return s.front?Math.hypot(s.x-c.x,s.y-c.y):Infinity;};
-  const line=this.pickLine(x,y);
+  // A line wins over a surface only when it is in front of the face or lying on it (not hidden behind it).
+  const lineHit=this.pickLineHit(x,y),faceHit=this.hit(x,y);
+  const line=lineHit&&(!faceHit||lineHit.distance<=faceHit.distance+lineHit.threshold)?lineHit.shape:undefined;
   if(line){
    if(line.points.length===1)return {pick:{shape:line,kind:'entity',world:true}};
    let best=tolerance,vertex=-1;line.nodes.forEach((p,i)=>{const d=near(p);if(d<best){best=d;vertex=i;}});
@@ -74,7 +76,7 @@ export class CadGpuView {
    }
    return {pick:{shape:line,kind:'entity',world:true}};
   }
-  const hit=this.hit(x,y);if(!hit)return;
+  const hit=faceHit;if(!hit)return;
   const s=this.surfaces[hit.owner],point={x:hit.point.x+this.origin.x,y:hit.point.y+this.origin.y,z:(hit.point.z??0)+this.origin.z};
   // Nearest vertex of the hit surface in 3D, accepted only if it is within the pixel tolerance on screen.
   let vertex=-1,best=Infinity;s.points.forEach((p,i)=>{const d=(p.x-point.x)**2+(p.y-point.y)**2+((p.z??0)-point.z)**2;if(d<best){best=d;vertex=i;}});
@@ -141,7 +143,9 @@ export class CadGpuView {
  }
 
  private hit(x:number,y:number){const r=this.canvas.getBoundingClientRect();if(x<r.left||x>r.right||y<r.top||y>r.bottom)return;this.camera.updateMatrixWorld();const ray=new T.Raycaster();ray.setFromCamera(new T.Vector2((x-r.left)/r.width*2-1,1-(y-r.top)/r.height*2),this.camera);return this.index.hit(ray.ray.origin,ray.ray.direction,i=>this.visible(i));}
- private pickLine(x:number,y:number):Shape|undefined{const r=this.canvas.getBoundingClientRect(),ray=new T.Raycaster();ray.params.Line.threshold=(this.camera.right-this.camera.left)/this.camera.zoom/r.width*8;ray.params.Points.threshold=ray.params.Line.threshold;ray.setFromCamera(new T.Vector2((x-r.left)/r.width*2-1,1-(y-r.top)/r.height*2),this.camera);const hit=ray.intersectObjects([this.lines,this.points]).find((h:any)=>h.object.visible);if(!hit)return;const index=hit.object===this.lines&&this.lines.geometry.index?this.lines.geometry.index.getX(hit.index??0):hit.index??0;return this.lineSources[(hit.object===this.points?this.pointOwners:this.lineOwners)[index]];}
+ private pickLine(x:number,y:number):Shape|undefined{return this.pickLineHit(x,y)?.shape;}
+ /** Line/point under the cursor with its distance along the view ray and the pick threshold in world units. */
+ private pickLineHit(x:number,y:number):{shape:Shape;distance:number;threshold:number}|undefined{const r=this.canvas.getBoundingClientRect(),ray=new T.Raycaster();ray.params.Line.threshold=(this.camera.right-this.camera.left)/this.camera.zoom/r.width*8;ray.params.Points.threshold=ray.params.Line.threshold;ray.setFromCamera(new T.Vector2((x-r.left)/r.width*2-1,1-(y-r.top)/r.height*2),this.camera);const hit=ray.intersectObjects([this.lines,this.points]).find((h:any)=>h.object.visible);if(!hit)return;const index=hit.object===this.lines&&this.lines.geometry.index?this.lines.geometry.index.getX(hit.index??0):hit.index??0;const shape=this.lineSources[(hit.object===this.points?this.pointOwners:this.lineOwners)[index]];return shape?{shape,distance:hit.distance,threshold:ray.params.Line.threshold}:undefined;}
  draftProject(p:{x:number;y:number;z:number}){return draftProjection(this.camera,this.canvas,[this.origin.x,this.origin.y,this.origin.z],p);}
  draftCapture(x:number,y:number,mode:string,z:number){
   if(mode==='face'){
