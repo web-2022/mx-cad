@@ -173,3 +173,9 @@ de sus extremos y su encuadre. La aproximación gráfica 2D se adapta al zoom,
 reutiliza geometría durante pan y evita preparar curvas fuera del encuadre.
 Los vértices/bulges originales y las elevaciones permanecen sin resamplear.
 Esta corrección general no certifica la fidelidad de un DXF privado no probado.
+
+Los archivos de dibujo nuevos conservan las unidades del contexto de creación.
+Se pueden asignar unidades desde sus propiedades, sin escalar coordenadas. La
+exportación DXF escribe esas unidades. Si un archivo de dibujo y la escena
+declaran unidades distintas, cree uno compatible o consulte cada documento
+individualmente: no se convierten sus geometrías silenciosamente.

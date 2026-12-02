@@ -1,4 +1,4 @@
-import {measurementNumber,measurementValue,displayUnit,inputToSource,measurementFactor} from './measurement-units';
+import {measurementNumber,measurementValue,displayUnit,inputToSource,measurementFactor,measurementUnitCode,measurementSource,unitKey,unitDefinitions} from './measurement-units';
 import type {CadEntity} from './vendor/cad/core/types';
 import {draftStore, draftSource, writeScopeDxf, lineweights, type DraftFile, type DraftPoint, type DraftEntity, type DxfSource} from './drafting-data';
 
@@ -117,7 +117,7 @@ export function installDrafting(adapter:Adapter) {
  byId('draft-undo').onclick=()=>replay(undo,redo,'revert');
  byId('draft-redo').onclick=()=>replay(redo,undo,'apply');
  function newFile() {
-  const f={id:crypto.randomUUID(),name:`Dibujo ${draftStore.files.length+1}.dxf`,visible:true,entities:[]};
+  const f={id:crypto.randomUUID(),name:`Dibujo ${draftStore.files.length+1}.dxf`,visible:true,entities:[],units:measurementUnitCode()};
   draftStore.files.push(f);draftStore.activeId=f.id;
   return f;
  }
@@ -140,8 +140,8 @@ export function installDrafting(adapter:Adapter) {
     const title=document.createElement('h3'),name=document.createElement('input'),save=document.createElement('button');
     title.textContent='Archivo de dibujo';name.value=f.name;name.setAttribute('aria-label','Nombre del archivo de dibujo');
     name.onchange=()=>{f.name=name.value.trim().slice(0,255)||f.name;changed();hint();};
-    save.textContent='Descargar DXF';save.onclick=()=>download([draftSource(f)],f.name);
-    props.append(title,name,save);appendStyles([]);changed();hint();
+    save.id='draft-file-download';save.textContent='Descargar DXF';save.onclick=()=>download([draftSource(f)],f.name);
+    const unitLabel=document.createElement('label'),unit=document.createElement('select'),assign=document.createElement('button');unitLabel.textContent='Unidades originales del dibujo ';unit.add(new Option('Sin declarar','0'));for(const[k,u]of Object.entries(unitDefinitions))unit.add(new Option(u.label,String(({m:6,cm:5,mm:4,km:7,ft:2,in:1} as Record<string,number>)[k])));unit.value=String(f.units??0);unit.setAttribute('aria-label','Unidades del archivo de dibujo');assign.textContent='Asignar unidades (sin escalar)';assign.onclick=()=>{f.units=Number(unit.value);changed();window.dispatchEvent(new Event('mx:unitschange'));};unitLabel.append(unit);props.append(title,name,unitLabel,assign,save);appendStyles([]);changed();hint();
    };
    row.append(check,button);tree.append(row);
   }
@@ -312,7 +312,7 @@ export function installDrafting(adapter:Adapter) {
  }
  function start(type:'POINT'|'LINE') {
   if(!adapter.enabled()||viewport.dataset.projectLocked==='true')return;
-  byId('tool-select').click();ensure();mode=type;pending=undefined;cursor=undefined;
+  const f=ensure(),code=measurementUnitCode();if(f.units&&code&&f.units!==code){byId('notice').textContent='Las unidades del archivo de dibujo no coinciden con las de la escena. Crea un archivo de dibujo con las unidades de la escena o consulta los archivos individualmente; no se han escalado coordenadas.';byId('notice').hidden=false;return;}byId('tool-select').click();mode=type;pending=undefined;cursor=undefined;
   viewport.classList.add('drafting-mode');hint();changed();byId<HTMLDetailsElement>('draw-menu').open=false;
  }
  byId('draft-elevation').oninput=()=>{try{planeSource=inputToSource(Number(byId<HTMLInputElement>('draft-elevation').value)||0);}catch{command().textContent='Asigna las unidades del archivo antes de convertir la elevación.';}hint();queue();};
@@ -343,7 +343,7 @@ export function installDrafting(adapter:Adapter) {
   commit(points);dialog.close();
  };
  byId('draft-cancel').onclick=()=>dialog.close();
- window.addEventListener('mx:unitschange',()=>{byId<HTMLInputElement>('draft-elevation').value=String(planeSource*(measurementFactor()??1));showProperties();hint();queue();});
+ window.addEventListener('mx:unitschange',()=>{const f=active();if(f&&measurementSource().sourceId==='drawing:'+f.id&&!f.units)f.units=measurementUnitCode();byId<HTMLInputElement>('draft-elevation').value=String(planeSource*(measurementFactor()??1));showProperties();hint();queue();});
  function download(files:DxfSource[],name:string) {
   const url=URL.createObjectURL(new Blob([writeScopeDxf(files)],{type:'application/dxf'})),a=document.createElement('a');
   a.href=url;a.download=name.replace(/\.dxf$/i,'')+'.dxf';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);

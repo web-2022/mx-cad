@@ -129,7 +129,7 @@ export class ProjectManager {
             const added:ProjectEntry[]=[];
             for (const file of models) {
                 const e: ProjectEntry = { id: crypto.randomUUID(), file, companions: files.filter(f => !modelFile(f.name)), resources: [], state: null, visible: true, opacity: 1 };
-                e.expanded=/\.(dwg|dxf)$/i.test(e.file.name);this.entries.push(e);
+                e.expanded=previousIDs.size===0&&models.length===1&&/\.(dwg|dxf)$/i.test(e.file.name);this.entries.push(e);
                 if (e&&!await this.activate(e)) {
                     this.entries = this.entries.filter(x => x !== e);
                 }else added.push(e);
@@ -191,7 +191,7 @@ export class ProjectManager {
         this.close();
         this.render();
         try {
-            await this.activate(e);
+            await this.activate(e);if(/\.(dwg|dxf)$/i.test(e.file.name))e.expanded=true;
         }
         catch (error) {
             this.adapter.notice('No se restauró todo el estado: ' + String(error), true);

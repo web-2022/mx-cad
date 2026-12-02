@@ -1,6 +1,6 @@
 export type DraftPoint={x:number;y:number;z:number};
 export type DraftEntity={id:string;type:'POINT'|'LINE';points:DraftPoint[];color?:string;lineweight?:number;markerSize?:number};
-export type DraftFile={id:string;name:string;visible:boolean;entities:DraftEntity[]};
+export type DraftFile={id:string;name:string;visible:boolean;entities:DraftEntity[];units?:number};
 export function validateDrafts(input:unknown):DraftFile[]{
  if(!Array.isArray(input)||input.length>100)throw Error('Archivos de dibujo no válidos.');
  const ids=new Set<string>();
@@ -9,7 +9,7 @@ export function validateDrafts(input:unknown):DraftFile[]{
  if (typeof e.color === 'string' && /^#[a-f0-9]{6}$/i.test(e.color)) style.color = e.color;
  if (Number.isInteger(e.lineweight) && e.lineweight >= 0 && e.lineweight <= 211) style.lineweight = e.lineweight;
  if (Number.isFinite(e.markerSize) && e.markerSize >= 1 && e.markerSize <= 64) style.markerSize = e.markerSize;
- return{id:e.id,type:e.type,points:e.points.map((p:any)=>({x:p.x,y:p.y,z:p.z})),...style};});return{id:f.id,name:f.name,visible:f.visible,entities};});
+ return{id:e.id,type:e.type,points:e.points.map((p:any)=>({x:p.x,y:p.y,z:p.z})),...style};});if(f.units!==undefined&&![0,1,2,4,5,6,7].includes(f.units))throw Error('Unidades de dibujo no válidas.');return{id:f.id,name:f.name,visible:f.visible,entities,...f.units!==undefined?{units:f.units}:{}};});
 }
 export const draftStore = { files: [] as DraftFile[], activeId: undefined as string | undefined };
 export const lineweights = [0,5,9,13,15,18,20,25,30,35,40,50,53,60,70,80,90,100,106,120,140,158,200,211];
@@ -24,7 +24,7 @@ export type DxfBlock = {base:DraftPoint;entities:DxfEntity[]};
 export type DxfSource = {id:string;name:string;units:number;entities:DxfEntity[];blocks?:Map<string,DxfBlock>};
 
 export function draftSource(file:DraftFile): DxfSource {
- return {id:file.id,name:file.name,units:0,entities:file.entities.map(entity=>({
+ return {id:file.id,name:file.name,units:file.units??0,entities:file.entities.map(entity=>({
   type:entity.type,points:entity.points,layer:'MX_DIBUJO',
   color:parseInt((entity.color??'#ffbf35').slice(1),16),lineweight:entity.type==='LINE'?(entity.lineweight??25):undefined
  }))};

@@ -155,7 +155,7 @@ function selectSpace(id:string){
 }
 
 
-function measurementContext(){const scene=project?.measurementSceneContext();if(scene)return scene;return{id:project?.activeFileId??('drawing:'+draftStore.activeId),unit:documentModel?.header?.$INSUNITS??documentModel?.header?.INSUNITS??documentModel?.units??(bim&&'modelData'in bim?bim.modelData()?.units:undefined),name:currentName||'Dibujo activo'};}
+function measurementContext(){const scene=project?.measurementSceneContext();if(scene)return scene;return{id:project?.activeFileId??('drawing:'+draftStore.activeId),unit:documentModel?.header?.$INSUNITS??documentModel?.header?.INSUNITS??documentModel?.units??(bim&&'modelData'in bim?bim.modelData()?.units:undefined)??draftStore.files.find(f=>f.id===draftStore.activeId)?.units,name:currentName||draftStore.files.find(f=>f.id===draftStore.activeId)?.name||'Dibujo activo'};}
 function controls() {
   const unitContext=measurementContext();setMeasurementSource(unitContext.id,unitContext.unit);
   const locked=!!controller||projectBusy;el('viewport').dataset.projectLocked=String(locked);el('draw-menu').inert=locked;for(const id of ['model-tools','cad-edit-tools'])el(id).inert=locked;document.querySelector<HTMLElement>('.properties')!.inert=locked;
