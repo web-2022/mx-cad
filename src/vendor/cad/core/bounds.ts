@@ -1,5 +1,6 @@
+import { isCadPolylineClosed } from './entity.js';
 import { inferEntityKind } from './entity.js';
-import { boundsValid, ellipsePoints, emptyBounds, includeCircle, includePoint, isFinitePoint, mergeBounds, paddedBounds } from './geometry.js';
+import { boundsValid, bulgeExtrema, ellipsePoints, emptyBounds, includeCircle, includePoint, isFinitePoint, mergeBounds, paddedBounds } from './geometry.js';
 import { matrixFromInsert, transformEntity } from './transform.js';
 import type { CadBlock, CadBounds, CadDocument, CadEntity, CadFitMode } from './types.js';
 
@@ -106,7 +107,16 @@ function includeEntityBounds(bounds: CadBounds, entity: CadEntity, context: Boun
     if (isFinitePoint(entity.endPoint)) includePoint(bounds, entity.endPoint);
   } else if (kind === 'circle' || kind === 'arc') {
     if (isFinitePoint(entity.center) && Number.isFinite(entity.radius)) includeCircle(bounds, entity.center, Number(entity.radius));
-  } else if (kind === 'polyline' || kind === 'solid' || kind === 'spline') {
+  } else if (kind === 'polyline') {
+    const vertices = entity.vertices ?? entity.points ?? [];
+    for (const point of vertices) if (isFinitePoint(point)) includePoint(bounds, point);
+    const pairs = isCadPolylineClosed(entity) ? vertices.length : vertices.length - 1;
+    for (let i = 0; i < pairs; i++) {
+      const a = vertices[i], b = vertices[(i + 1) % vertices.length];
+      if (!isFinitePoint(a) || !isFinitePoint(b)) continue;
+      for (const p of bulgeExtrema(a, b, Number((a as {bulge?:number}).bulge ?? 0))) includePoint(bounds, p);
+    }
+  } else if (kind === 'solid' || kind === 'spline') {
     for (const point of [...(entity.vertices ?? []), ...(entity.points ?? []), ...(entity.controlPoints ?? []), ...(entity.fitPoints ?? [])]) {
       if (isFinitePoint(point)) includePoint(bounds, point);
     }

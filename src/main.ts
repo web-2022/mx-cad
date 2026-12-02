@@ -1,3 +1,8 @@
+import {patchDxfLayerOperations} from './dxf-layer-edits';
+import {LayerPanel} from './layer-panel';
+import {layerOperations,replayLayerOperations} from './cad-layers';
+import {draftStore} from './drafting-data';
+import {installMeasurementUI,setMeasurementSource,measurementNumber,measurementValue,displayUnit} from './measurement-units';
 import {cadDxfSources} from './cad-dxf-scope';
 import {installDrafting} from './drafting';
 import type {MixedInput} from './mixed-types';
@@ -47,6 +52,7 @@ const coordinateFormatter=new Intl.NumberFormat('es-PE',{minimumFractionDigits:3
 let pointerActive=false;let activePointer=0;let cursorFrame=0;let cursorEvent:PointerEvent|undefined;
 let workElevation:number|undefined;
 let tools: CadTools | undefined;
+let layerPanel:LayerPanel|undefined;
 const sessionLayers = new Map<string, { name: string; color: string; isVisible: boolean }>();
 let activeLayer = 'MX_TRAZOS';
 let regions: DrawingRegion[] = [];
@@ -149,7 +155,9 @@ function selectSpace(id:string){
 }
 
 
+function measurementContext(){const scene=project?.measurementSceneContext();if(scene)return scene;return{id:project?.activeFileId??('drawing:'+draftStore.activeId),unit:documentModel?.header?.$INSUNITS??documentModel?.header?.INSUNITS??documentModel?.units??(bim&&'modelData'in bim?bim.modelData()?.units:undefined),name:currentName||'Dibujo activo'};}
 function controls() {
+  const unitContext=measurementContext();setMeasurementSource(unitContext.id,unitContext.unit);
   const locked=!!controller||projectBusy;el('viewport').dataset.projectLocked=String(locked);el('draw-menu').inert=locked;for(const id of ['model-tools','cad-edit-tools'])el(id).inert=locked;document.querySelector<HTMLElement>('.properties')!.inert=locked;
   if(bimHost)bimHost.inert=locked;
   (document.querySelector('.cad-dock') as HTMLElement | null)?.toggleAttribute('inert', locked);
@@ -200,48 +208,7 @@ el('diagnostic-export').onclick=()=>{
   const url=URL.createObjectURL(new Blob([JSON.stringify(report,null,2)],{type:'application/json'})),a=document.createElement('a');a.href=url;a.download='mx-cad-diagnostico.json';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);
 };
 el('notice').onclick = () => { el('notice').hidden = true; };
-function renderLayers() {
-  const host = el('layers'); host.replaceChildren();
-  const query = el<HTMLInputElement>('search').value.toLocaleLowerCase();
-  const layers = layersForView();
-  el('layer-count').textContent = String(layers.length);
-  el('stat-layers').textContent = String(layers.length);
-  const select = el<HTMLSelectElement>('active-layer'); select.replaceChildren();
-  for (const name of new Set(['MX_TRAZOS', ...layers.map(layer => layer.name)])) {
-    const option = document.createElement('option'); option.value = name; option.textContent = name; select.append(option);
-  }
-  select.value = activeLayer;
-  for (const layer of layers) {
-    if (!layer.name.toLocaleLowerCase().includes(query)) continue;
-    const row = document.createElement('label'); row.className = 'layer';
-    const check = document.createElement('input'); check.type = 'checkbox'; check.checked = layer.isVisible !== false && !layer.isFrozen;
-    check.setAttribute('aria-label', `Mostrar capa ${layer.name}`);
-    const swatch = document.createElement('span'); swatch.className = 'swatch';
-    if (typeof layer.color === 'string' && CSS.supports('color', layer.color)) swatch.style.background = layer.color;
-    const name = document.createElement('span'); name.textContent = layer.name; name.title = layer.name;
-    check.onchange = () => {
-      if (sessionLayers.has(layer.name)) sessionLayers.get(layer.name)!.isVisible = check.checked;
-      for (const candidate of Object.values(documentModel?.layers ?? {})) {
-        if (candidate.name === layer.name) {
-          candidate.isVisible = check.checked;
-          candidate.isFrozen = false;
-        }
-      }
-      if (documentModel&&!is3D&&!selectedSheet) {
-        const state = viewer.renderer.getViewState();
-        viewer.renderer.setDocument(documentModel);
-        viewer.renderer.setViewState(state);
-      }
-      if(is3D||selectedSheet)sourceStyleDirty=true;
-      if(selectedSheet && documentModel)paperView?.setSheet(documentModel,selectedSheet,false);
-      if(is3D && documentModel){view3D?.updateVisibility();updateWireInfo();}
-      if(!is3D&&!selectedSheet){tools?.setNavigationMode('select');tools?.refresh();}
-    };
-    if (layer.name === activeLayer) row.classList.add('active-layer');
-    row.append(check, swatch, name); host.append(row);
-  }
-  if (!host.children.length) { const p = document.createElement('p'); p.className = 'empty-layer'; p.textContent = active ? 'No hay capas que coincidan.' : 'Las capas aparecerán al abrir un plano.'; host.append(p); }
-}
+function renderLayers(){layerPanel?.render();}
 
 function closeBim(){
   bim?.destroy();bim=undefined;bimHost?.remove();bimHost=undefined;
@@ -343,12 +310,9 @@ el('drawing-region').onchange = () => { regionIndex=Number(el<HTMLSelectElement>
 el('search').oninput = renderLayers;
 el('active-layer').onchange = () => { activeLayer = el<HTMLSelectElement>('active-layer').value; renderLayers(); };
 el('new-layer-form').onsubmit = e => {
-  e.preventDefault(); const name = el<HTMLInputElement>('new-layer-name').value.trim();
-  const error = el('layer-error');
-  if (!name || /[<>/\\":;?*|=\u0000-\u001f]/.test(name)) { error.textContent = 'Usa un nombre sin caracteres especiales de CAD.'; error.hidden = false; return; }
-  if (layersForView().some(layer => layer.name.toLocaleLowerCase() === name.toLocaleLowerCase())) { error.textContent = 'Ya existe una capa con ese nombre.'; error.hidden = false; return; }
-  sessionLayers.set(name, { name, color: el<HTMLInputElement>('new-layer-color').value, isVisible: true });
-  activeLayer = name; error.hidden = true; el<HTMLInputElement>('new-layer-name').value = ''; renderLayers(); tools?.refresh();
+  e.preventDefault();const input=el<HTMLInputElement>('new-layer-name'),name=input.value.trim(),color=el<HTMLInputElement>('new-layer-color').value;
+  if(documentModel)layerPanel?.create(name,color);else{if(!name||/[<>/\\":;?*|=]/.test(name)||sessionLayers.has(name))return;sessionLayers.set(name,{name,color,isVisible:true});activeLayer=name;renderLayers();}
+  if(el('layer-error').hidden)input.value='';
 };
 function clearWorkspace() {
   el('viewport').classList.remove('file-view-hidden');
@@ -457,7 +421,7 @@ el('save-confirm').onclick=async()=>{
  if(!originalFile||!tools)return;const source=originalFile,edits=tools.edits.changes;saveDialog.close();controller=new AbortController();const signal=controller.signal;el('busy').hidden=false;el('progress-text').textContent='Preparando DXF local…';controls();
  try{let bytes=new Uint8Array(await source.arrayBuffer());if(/\.dwg$/i.test(source.name))bytes=await new Promise<Uint8Array<ArrayBuffer>>((resolve,reject)=>{const worker=new Worker(new URL('./dwg-export-worker.ts',import.meta.url),{type:'module'});const finish=(error?:Error,result?:Uint8Array<ArrayBuffer>)=>{clearTimeout(timer);worker.terminate();signal.removeEventListener('abort',abort);error?reject(error):resolve(result!);};const abort=()=>finish(new DOMException('Cancelado','AbortError'));signal.addEventListener('abort',abort,{once:true});const timer=setTimeout(()=>finish(Error('La conversión excedió 120 segundos')),120000);worker.onerror=()=>finish(Error('No se pudo ejecutar la conversión local'));worker.onmessage=e=>{if(e.data.error)finish(Error(e.data.error));else finish(undefined,new Uint8Array(e.data.bytes));};worker.postMessage({bytes:bytes.buffer,wasmPath:new URL('wasm/',document.baseURI).href},[bytes.buffer]);});
  const changes=new Map<string,import('./entity-edits').ColorEdit>();for(const [entity,value]of edits){if(!entity.handle)throw Error('Una entidad modificada no tiene identificador DXF; no se exportó para evitar perder cambios.');changes.set(entity.handle.toUpperCase(),value);}
- if(signal.aborted)throw new DOMException('Cancelado','AbortError');const output=patchDxf(bytes,changes,tools.sessionDrawings(),[...sessionLayers.values()]);const url=URL.createObjectURL(new Blob([output as BlobPart],{type:'application/dxf'})),a=document.createElement('a');a.href=url;a.download=el<HTMLInputElement>('save-name').value.replace(/\.(dwg|dxf)$/i,'')+'.dxf';a.click();setTimeout(()=>URL.revokeObjectURL(url),10000);notice('Copia DXF descargada. Reábrela para comprobar el contenido.');
+ if(signal.aborted)throw new DOMException('Cancelado','AbortError');const filtered=patchDxfLayerOperations(bytes,documentModel?layerOperations(documentModel):[]);const liveHandles=new Set(documentModel?[...entityPaths(documentModel).values()].map(e=>e.handle?.toUpperCase()):[]);for(const key of changes.keys())if(!liveHandles.has(key))changes.delete(key);const output=patchDxf(filtered,changes,tools.sessionDrawings(),[...sessionLayers.values()]);const url=URL.createObjectURL(new Blob([output as BlobPart],{type:'application/dxf'})),a=document.createElement('a');a.href=url;a.download=el<HTMLInputElement>('save-name').value.replace(/\.(dwg|dxf)$/i,'')+'.dxf';a.click();setTimeout(()=>URL.revokeObjectURL(url),10000);notice('Copia DXF descargada. Reábrela para comprobar el contenido.');
  }catch(error){notice(signal.aborted?'Guardado cancelado.':String(error),!signal.aborted);}finally{controller=undefined;el('busy').hidden=true;controls();}
 };
 el('maximize').onclick=()=>{const shell=document.querySelector('.shell')!,max=shell.classList.toggle('workspace-maximized');el('maximize').setAttribute('aria-pressed',String(max));requestAnimationFrame(()=>{viewer.resize();if(selectedSheet)paperView?.fit();});};
@@ -469,7 +433,7 @@ viewport.addEventListener('mx:entityedit',event=>{if(is3D||selectedSheet)sourceS
 drawAxes(el<SVGSVGElement & HTMLElement>('axis-indicator'),topAxes);
 viewport.addEventListener('pointermove',e=>{cursorEvent=e;if(cursorFrame)return;cursorFrame=requestAnimationFrame(()=>{cursorFrame=0;const e=cursorEvent!;let label='Coordenadas del dibujo',p:{x:number;y:number;z?:number}|undefined;
  if(bim){label=bim&&'metrics'in bim?'Modelo de bloques · coordenadas del dibujo':'Geometría BIM importada';p=bim.cursorPoint(e.clientX,e.clientY);}else if(selectedSheet&&paperView){label='Papel ('+selectedSheet.units+') · X / Y';const r=paperView.canvas.getBoundingClientRect();p=paperView.paperPoint(e.clientX-r.left,e.clientY-r.top);}else if(is3D&&view3D){label='Punto sobre superficie · coordenadas del dibujo';if(!e.buttons)p=view3D.cursorPoint(e.clientX,e.clientY);}else if(active){const r=viewer.canvas.getBoundingClientRect();p={...drawingPoint(viewer.renderer.screenToWorld({x:e.clientX-r.left,y:e.clientY-r.top}),documentModel),z:workElevation};}
- const f=(n:number|undefined)=>n===undefined?'—':coordinateFormatter.format(n);el('cursor-coordinates').textContent=selectedSheet?`${label}: ${f(p?.x)} / ${f(p?.y)} · Elevación: —`:`${label} · Norte: ${f(p?.y)} | Este: ${f(p?.x)} | Elevación: ${f(p?.z)} · ${bim?'unidades de la geometría importada':el('prop-units').textContent}`;
+ const f=(n:number|undefined)=>n===undefined?'—':selectedSheet?coordinateFormatter.format(n):measurementNumber(n,1,false);el('cursor-coordinates').textContent=selectedSheet?`${label}: ${f(p?.x)} / ${f(p?.y)} · Elevación: —`:`${label} · Norte: ${f(p?.y)} | Este: ${f(p?.x)} | Elevación: ${f(p?.z)} · ${displayUnit()} (visualización)`;
  });});
 viewport.addEventListener('pointerleave',()=>{if(cursorFrame)cancelAnimationFrame(cursorFrame);cursorFrame=0;el('cursor-coordinates').textContent='Coordenadas del dibujo · Norte: — | Este: — | Elevación: —';});
 
@@ -491,7 +455,7 @@ project=new ProjectManager({
   if(bim)return{info:'describe'in bim?bim.describe():undefined,blocks:'modelData'in bim?bim.modelData():undefined,state:{kind:'model',worldOrigin:'getWorldOrigin'in bim?bim.getWorldOrigin():null,view:bim.getState(),block:'getSession'in bim?bim.getSession():null,mixed:'getMixedSession'in bim?bim.getMixedSession():undefined}};
   if(!documentModel)return{state:null};
   const paths=entityPaths(documentModel),keys=new Map([...paths].map(([key,e])=>[e,key]));
-  return{doc:documentModel,state:{kind:'cad',worldOrigin:is3D?view3D?.getWorldOrigin():null,activeLayer,space:selectedSheet?.id??(is3D?'3d':'model'),view:navigationAdapter().state(),appearance:is3D?view3D?.getSession():null,layers:Object.entries(documentModel.layers).map(([key,l])=>({key,visible:l.isVisible!==false,frozen:!!l.isFrozen})),sessionLayers:[...sessionLayers.values()],drawings:tools?.projectDrawings()??[],edits:[...(tools?.edits.changes??[])].map(([e,color])=>({key:keys.get(e),color}))}};
+  return{doc:documentModel,state:{kind:'cad',worldOrigin:is3D?view3D?.getWorldOrigin():null,activeLayer,space:selectedSheet?.id??(is3D?'3d':'model'),layerOperations:layerOperations(documentModel),view:navigationAdapter().state(),appearance:is3D?view3D?.getSession():null,layers:Object.entries(documentModel.layers).map(([key,l])=>({key,visible:l.isVisible!==false,frozen:!!l.isFrozen})),sessionLayers:[...sessionLayers.values()],drawings:tools?.projectDrawings()??[],edits:[...(tools?.edits.changes??[])].filter(([e])=>keys.has(e)).map(([e,color])=>({key:keys.get(e),color}))}};
  },
  restore:async(state,resources)=>{
   if(documentModel)for(const f of resources)await loadLocalReference(documentModel,f,viewer);
@@ -500,6 +464,7 @@ project=new ProjectManager({
   if(bim){if(state.block&&'restoreSession'in bim)bim.restoreSession(state.block);if(state.mixed&&'restoreMixed'in bim)bim.restoreMixed(state.mixed);bim.setState(state.view);return;}
   if(!documentModel||state.kind!=='cad')throw Error('Estado del archivo incompatible.');
   if(!Array.isArray(state.layers)||!Array.isArray(state.edits)||!Array.isArray(state.sessionLayers))throw Error('Estado CAD no válido.');
+  if(state.layerOperations?.length)replayLayerOperations(documentModel,state.layerOperations);
   for(const l of state.layers){const layer=documentModel.layers[l.key];if(layer){layer.isVisible=l.visible===true;layer.isFrozen=l.frozen===true;}}
   sessionLayers.clear();activeLayer=typeof state.activeLayer==='string'?state.activeLayer:'MX_TRAZOS';for(const layer of state.sessionLayers){if(typeof layer.name!=='string'||!/^#[0-9a-f]{6}$/i.test(layer.color))throw Error('Capa de sesión no válida.');sessionLayers.set(layer.name,layer);}
   const paths=entityPaths(documentModel);for(const e of state.edits){const entity=paths.get(e.key);if(!entity)throw Error('Entidad modificada no encontrada.');tools!.edits.set(entity,e.color);}
@@ -569,3 +534,10 @@ el('save-project-top').onclick=()=>el('project-save').click();el('open-project-t
 viewport.addEventListener('mx:draftselect',()=>{tools?.clearSelection();bim?.escape();view3D?.escape();project?.entitySelection();});
 
 viewport.addEventListener('mx:draftwindow',()=>tools?.clearSelection());
+
+installMeasurementUI(measurementContext);
+window.addEventListener('mx:unitschange',()=>{tools?.refreshMeasurements();view3D?.refreshMeasurements();if(bim&&'refreshMeasurements'in bim&&typeof bim.refreshMeasurements==='function')bim.refreshMeasurements();if(cursorEvent)viewport.dispatchEvent(new PointerEvent('pointermove',{clientX:cursorEvent.clientX,clientY:cursorEvent.clientY}));});
+el<HTMLInputElement>('component-edit').onchange=()=>{viewport.dataset.vertexEdit=String(el<HTMLInputElement>('component-edit').checked);tools?.clearSelection();view3D?.escape();};
+
+layerPanel=new LayerPanel({doc:()=>documentModel,layers:layersForView,active:()=>activeLayer,setActive:name=>activeLayer=name,owner:()=>currentName||'Sin CAD abierto',session:sessionLayers,drawings:()=>tools?.layerDrawings()??[],readonly:()=>!!controller||projectBusy||!!documentModel?.metadata.mxProjectComposite||!!bim,
+ changed:structure=>{if(!documentModel)return;const v=viewer.renderer.getViewState();if(selectedSheet)paperView?.setSheet(documentModel,selectedSheet,false);else if(is3D&&view3D){if(structure){const state=view3D.getState(),old=view3D.getWorldOrigin();view3D.setDocument({...documentModel},false);const origin=view3D.getWorldOrigin();for(const key of ['position','target'] as const)state[key]=state[key].map((n:number,i:number)=>n+old[i]-origin[i]);view3D.setState(state);}else view3D.updateVisibility();}else{viewer.renderer.setDocument(documentModel);viewer.renderer.setViewState(v);}tools?.refresh();sourceStyleDirty=true;project?.layersChanged();}});renderLayers();

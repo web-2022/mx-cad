@@ -107,21 +107,56 @@ export function ellipsePoints(center: CadPoint2D, majorAxisEndPoint: CadPoint2D,
   return pts;
 }
 
-export function bulgeToPolylinePoints(p1: CadPoint2D, p2: CadPoint2D, bulge = 0, segments = 16): CadPoint2D[] {
-  if (!Number.isFinite(bulge) || Math.abs(bulge) < 1e-12) return [xy(p1), xy(p2)];
-  const chord = Math.hypot(p2.x - p1.x, p2.y - p1.y);
-  if (chord <= 1e-12) return [xy(p1), xy(p2)];
-  const theta = 4 * Math.atan(bulge);
-  const radius = Math.abs(chord / (2 * Math.sin(theta / 2)));
-  const mid = { x: (p1.x + p2.x) / 2, y: (p1.y + p2.y) / 2 };
-  const dx = (p2.x - p1.x) / chord;
-  const dy = (p2.y - p1.y) / chord;
-  const sagittaDirection = bulge >= 0 ? 1 : -1;
-  const h = Math.sqrt(Math.max(radius * radius - (chord / 2) ** 2, 0));
-  const center = { x: mid.x - sagittaDirection * dy * h, y: mid.y + sagittaDirection * dx * h };
-  const a1 = Math.atan2(p1.y - center.y, p1.x - center.x);
-  const a2 = Math.atan2(p2.y - center.y, p2.x - center.x);
-  return arcPoints(center, radius, a1, a2, bulge >= 0, segments);
+/** DXF bulge = tan(signed sweep / 4), including arcs greater than 180°. */
+export function bulgeArc(p1: CadPoint2D, p2: CadPoint2D, bulge = 0) {
+  const dx = p2.x - p1.x, dy = p2.y - p1.y, chord = Math.hypot(dx, dy);
+  if (!Number.isFinite(bulge) || bulge === 0 || !Number.isFinite(chord) || chord === 0) return undefined;
+  const sweep = 4 * Math.atan(bulge), offset = chord / 4 * (1 / bulge - bulge);
+  const radius = chord / 4 * (Math.abs(bulge) + 1 / Math.abs(bulge));
+  if (!Number.isFinite(radius) || !Number.isFinite(offset)) return undefined;
+  const ux = dx / chord, uy = dy / chord;
+  const center = { x: p1.x + dx / 2 - uy * offset, y: p1.y + dy / 2 + ux * offset };
+  const startAngle = Math.atan2(-uy * chord / 2 - ux * offset, -ux * chord / 2 + uy * offset);
+  const point = (t: number): CadPoint2D => {
+    if (t === 0) return xy(p1);
+    if (t === 1) return xy(p2);
+    const a = sweep * t, oneMinusCos = 2 * Math.sin(a / 2) ** 2;
+    // Work relative to the first vertex. Avoid subtracting large circle-centre
+    // coordinates for shallow arcs in mine coordinate systems.
+    const x = chord / 2 * oneMinusCos + offset * Math.sin(a);
+    const y = offset * oneMinusCos - chord / 2 * Math.sin(a);
+    return { x: p1.x + ux * x - uy * y, y: p1.y + uy * x + ux * y };
+  };
+  return { center, radius, sweep, startAngle, length: radius * Math.abs(sweep), point };
+}
+
+/** Exact endpoints plus any cardinal extrema lying on the authored arc. */
+export function bulgeExtrema(p1: CadPoint2D, p2: CadPoint2D, bulge = 0): CadPoint2D[] {
+  const arc = bulgeArc(p1, p2, bulge), out = [xy(p1), xy(p2)];
+  if (!arc) return out;
+  const turn = Math.PI * 2, sweep = Math.abs(arc.sweep);
+  for (let i = 0; i < 4; i++) {
+    const angle = i * Math.PI / 2;
+    const delta = ((arc.sweep > 0 ? angle - arc.startAngle : arc.startAngle - angle) % turn + turn) % turn;
+    if (delta <= sweep) out.push(arc.point(delta / sweep));
+  }
+  return out;
+}
+
+/** Display-only density. Original vertices and bulges are never resampled. */
+export function curveSegmentsForPixels(radius: number, scale: number, tolerance = 0.25): number {
+  const pixels = Math.abs(radius * scale);
+  if (!Number.isFinite(pixels)) return 4096;
+  if (pixels <= tolerance) return 32;
+  const step = 4 * Math.asin(Math.sqrt(Math.min(1, tolerance / (2 * pixels))));
+  return Math.max(32, Math.min(4096, Math.ceil(2 * Math.PI / step)));
+}
+
+export function bulgeToPolylinePoints(p1: CadPoint2D, p2: CadPoint2D, bulge = 0, segments = 256): CadPoint2D[] {
+  const arc = bulgeArc(p1, p2, bulge);
+  if (!arc) return [xy(p1), xy(p2)];
+  const count = Math.max(2, Math.min(4096, Math.ceil(Math.abs(arc.sweep) / (2 * Math.PI) * segments)));
+  return Array.from({length: count + 1}, (_, i) => arc.point(i / count));
 }
 
 export function stripMTextFormatting(text: string): string {

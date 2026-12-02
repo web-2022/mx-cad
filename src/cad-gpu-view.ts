@@ -1,3 +1,4 @@
+import {measurementValue} from './measurement-units';
 import {draftProjection,draftCapture} from './three-drafting';
 import {renderPixelRatio,type RenderQuality} from './render-quality';
 import * as T from 'three';
@@ -66,8 +67,8 @@ export class CadGpuView {
   if(line){
    if(line.points.length===1)return {pick:{shape:line,kind:'entity',world:true}};
    let best=tolerance,vertex=-1;line.nodes.forEach((p,i)=>{const d=near(p);if(d<best){best=d;vertex=i;}});
-   if(vertex>=0&&!line.approximate)return {pick:{shape:line,kind:'vertex',index:vertex,world:true}};
-   if(!line.approximate&&line.nodes.length>2){
+   if(this.host.parentElement?.dataset.vertexEdit==='true'&&vertex>=0&&!line.approximate)return {pick:{shape:line,kind:'vertex',index:vertex,world:true}};
+   if(this.host.parentElement?.dataset.vertexEdit==='true'&&!line.approximate&&line.nodes.length>2){
     let segment=-1;best=Infinity;const count=line.nodes.length-(line.closed?0:1);
     for(let i=0;i<count;i++){const a=this.screen(line.nodes[i]),b=this.screen(line.nodes[(i+1)%line.nodes.length]),dx=b.x-a.x,dy=b.y-a.y,den=dx*dx+dy*dy,t=den?Math.max(0,Math.min(1,((c.x-a.x)*dx+(c.y-a.y)*dy)/den)):0,d=Math.hypot(a.x+t*dx-c.x,a.y+t*dy-c.y);if(d<best){best=d;segment=i;}}
     if(segment>=0)return {pick:{shape:line,kind:'segment',index:segment,world:true}};
@@ -79,7 +80,7 @@ export class CadGpuView {
   // Nearest vertex of the hit surface in 3D, accepted only if it is within the pixel tolerance on screen.
   let vertex=-1,best=Infinity;s.points.forEach((p,i)=>{const d=(p.x-point.x)**2+(p.y-point.y)**2+((p.z??0)-point.z)**2;if(d<best){best=d;vertex=i;}});
   const shape=this.shape(s);
-  if(vertex>=0&&near(s.points[vertex])<=tolerance)return {pick:{shape,kind:'vertex',index:vertex,world:true},surface:hit.owner};
+  if(this.host.parentElement?.dataset.vertexEdit==='true'&&vertex>=0&&near(s.points[vertex])<=tolerance)return {pick:{shape,kind:'vertex',index:vertex,world:true},surface:hit.owner};
   return {pick:{shape,kind:'entity',world:true},surface:hit.owner};
  }
  private marker:any;
@@ -168,8 +169,8 @@ export class CadGpuView {
   const measures=this.componentMeasures(component);
   const rows=[
    ['Representación',labels[mode]],
-   ['Área (Conjunto conectado)',`${format(measures.area)} ${unit}²`],
-   ['Volumen',state&&!state.boundary&&!state.invalid&&!measures.incomplete?`${format(measures.volume)} ${unit}³ (estimado)`:'Sin volumen verificable']
+   ['Área (Conjunto conectado)',measurementValue(measures.area,2)],
+   ['Volumen',state&&!state.boundary&&!state.invalid&&!measures.incomplete?measurementValue(measures.volume,3)+' (estimado)':'Sin volumen verificable']
   ];
   const dl=document.createElement('dl');
   for(const [label,value] of rows){
@@ -199,6 +200,7 @@ export class CadGpuView {
  getSession(){return{mode:this.mode,opacity:this.opacity,angle:this.angle,tint:this.tint??null,quality:this.quality,points:this.showPoints,overrides:[...this.overrides]};}
  restoreSession(s:any){const modes=['wire','hidden','shaded','edges','transparent'];if(!modes.includes(s.mode)||!Number.isFinite(s.opacity)||s.opacity<0||s.opacity>1||!Number.isFinite(s.angle)||s.angle<1||s.angle>90||!['auto','high','fast'].includes(s.quality)||s.tint!==null&&!/^#[0-9a-f]{6}$/i.test(s.tint)||!Array.isArray(s.overrides))throw Error('Aspecto 3D no válido.');for(const [i,a]of s.overrides)if(!Number.isInteger(i)||!this.surfaces[i]||!modes.includes(a.mode)||!Number.isFinite(a.opacity)||a.opacity<0||a.opacity>1||a.color!=null&&!/^#[0-9a-f]{6}$/i.test(a.color))throw Error('Aspecto de entidad no válido.');this.mode=s.mode;this.opacity=s.opacity;this.angle=s.angle;this.tint=s.tint??undefined;this.quality=s.quality;this.showPoints=!!s.points;this.overrides=new Map(s.overrides);for(const[id,value]of Object.entries({'surface-mode':s.mode,'surface-opacity':String(s.opacity),'surface-angle':String(s.angle),'surface-quality':s.quality,'surface-tint':s.tint??'#00ff00'}))(this.panel.querySelector('#'+id) as HTMLInputElement).value=value;(this.panel.querySelector('#surface-use-tint') as HTMLInputElement).checked=!!s.tint;(this.panel.querySelector('#surface-points') as HTMLInputElement).checked=this.showPoints;if(this.points)this.points.visible=this.showPoints;this.represent();}
  setProjectStyle(id:string,color:string|undefined,opacity:number,update=true){this.projectStyles.set(id,{color,opacity});if(update&&!this.projectAppearanceFrame)this.projectAppearanceFrame=requestAnimationFrame(()=>{this.projectAppearanceFrame=0;this.updateAppearance();});}
+ refreshMeasurements(){this.selectionDetail();}
  getWorldOrigin(){return [this.origin.x,this.origin.y,this.origin.z];}
  getState(){return {left:this.camera.left,right:this.camera.right,top:this.camera.top,bottom:this.camera.bottom,near:this.camera.near,far:this.camera.far,up:this.camera.up.toArray(),position:this.camera.position.toArray(),target:this.orbit.target.toArray(),zoom:this.camera.zoom};}
  setState(s:{position:number[];target:number[];zoom:number;[key:string]:any}){if(s.up)this.camera.up.fromArray(s.up);for(const key of ['left','right','top','bottom','near','far'])if(Number.isFinite(s[key]))this.camera[key]=s[key];this.camera.position.fromArray(s.position);this.orbit.target.fromArray(s.target);this.camera.zoom=s.zoom;this.camera.updateProjectionMatrix();this.orbit.update();this.queueDraw();}

@@ -137,3 +137,39 @@ En **Vista general**, el visor recorre el DM completo y muestra hasta 12.000 gru
 En la vista general, **Colorear por** permite elegir un atributo. Los campos numéricos muestran el promedio de los valores válidos de cada grupo, sin ponderar por volumen. Los campos categóricos distinguen grupos de una sola categoría, grupos mixtos y ausencia de valores. Combina condiciones con **AND** u **OR** y pulsa **Aplicar filtros** para volver a leer el archivo por partes. Cambiar **Colorear por** aplica el atributo de inmediato y conserva los filtros aplicados. El operador **Entre** incluye ambos límites. El filtro se aplica a los bloques fuente antes de agrupar y se conserva al abrir el detalle de un grupo.
 
 Para un atributo numérico de la vista general, **Editar escala y rangos** permite fijar los límites de la escala continua o usar intervalos con límites y etiquetas editables y colores elegidos con el selector o con su código HEX. Puedes generar intervalos iguales y editar sus límites. **Aplicar escala** recolorea los grupos cargados sin volver a leer el DM. Guarda o carga la leyenda en JSON para reutilizarla con el mismo atributo.
+
+### Unidades y capas (VG CAD)
+
+**General → Unidades y medición** permite mostrar unidades originales, m, cm,
+mm, km, ft o in y elegir de 0 a 8 decimales. Las conversiones de longitudes,
+coordenadas, áreas y volúmenes son de visualización: no se escalan las entidades
+originales. La entrada de coordenadas convierte de la unidad elegida a la unidad
+del archivo antes de crear el punto o la línea. Cuando faltan unidades, asígnelas
+explícitamente al archivo activo. Las asignaciones y preferencias se guardan en
+`.mxproject`; no cambian por sí solas el encabezado del archivo original. Una
+escena conjunta con unidades desconocidas o incompatibles exige consultar y
+configurar sus archivos individualmente antes de convertir sus mediciones.
+Los registros originales de atributos conservan sus valores sin reinterpretarlos.
+
+El editor **Herramientas CAD del archivo activo** está en el árbol izquierdo,
+dentro del archivo CAD abierto individualmente. Seleccione filas con clic,
+Ctrl/Cmd y Shift; las casillas controlan la visibilidad, y la lista de capa activa
+elige dónde dibujar trazos CAD. Las acciones permiten mostrar, ocultar, aislar,
+restaurar visibilidad, crear, renombrar y eliminar. La eliminación muestra capas
+entre las afectadas y número de entidades, y requiere elegir entre cancelar,
+trasladar a otra capa o eliminar el contenido. `0`, `Defpoints` y capas de Xrefs
+están protegidas. Los botones ↶/↷ Capas deshacen/rehacen estas operaciones;
+son independientes del historial de dibujo y del historial de colores.
+Las operaciones se guardan en el proyecto y se aplican a una copia DXF ASCII al
+usar Guardar como; el DWG original no se sobrescribe. Las definiciones de bloques
+pueden afectar a todas sus instancias. Las referencias externas no se editan.
+
+La selección normal resalta la entidad completa sin grips de vértices. Para
+consultar/editar componentes compatibles, active **General → Editar vértices /
+componentes**. Los marcadores de snap durante el dibujo siguen disponibles.
+
+Se corrigieron además los arcos de polilíneas DXF mayores de 180°, la precisión
+de sus extremos y su encuadre. La aproximación gráfica 2D se adapta al zoom,
+reutiliza geometría durante pan y evita preparar curvas fuera del encuadre.
+Los vértices/bulges originales y las elevaciones permanecen sin resamplear.
+Esta corrección general no certifica la fidelidad de un DXF privado no probado.

@@ -1,3 +1,4 @@
+import {measurementNumber,measurementValue,displayUnit,inputToSource,measurementFactor} from './measurement-units';
 import type {CadEntity} from './vendor/cad/core/types';
 import {draftStore, draftSource, writeScopeDxf, lineweights, type DraftFile, type DraftPoint, type DraftEntity, type DxfSource} from './drafting-data';
 
@@ -94,7 +95,7 @@ export function installDrafting(adapter:Adapter) {
  const undo:{apply():void; revert():void}[]=[],redo:typeof undo=[];
  const defaults={color:'#ffbf35',lineweight:25,markerSize:8};
  const active=()=>draftStore.files.find(f=>f.id===draftStore.activeId);
- const elevation=()=>Number(byId<HTMLInputElement>('draft-elevation').value)||0;
+ let planeSource=0;const elevation=()=>planeSource;
  const command=()=>byId('cad-command');
  const hint=()=>{
   if(mode==='select')return;
@@ -197,8 +198,8 @@ export function installDrafting(adapter:Adapter) {
   props.append(heading);
   if(selected.size===1){
    const pre=document.createElement('pre');
-   pre.textContent=entity.points.map((p,i)=>`${i+1}: Este ${p.x}\nNorte ${p.y}\nElevación ${p.z}`).join('\n\n');
-   if(entity.points.length===2){const[a,b]=entity.points;pre.textContent+=`\nLongitud 3D: ${Math.hypot(b.x-a.x,b.y-a.y,b.z-a.z)}`;}
+   pre.textContent='Unidades de visualización: '+displayUnit()+'\n'+entity.points.map((p,i)=>`${i+1}: Este ${measurementNumber(p.x,1,false)}\nNorte ${measurementNumber(p.y,1,false)}\nElevación ${measurementNumber(p.z,1,false)}`).join('\n\n');
+   if(entity.points.length===2){const[a,b]=entity.points;pre.textContent+=`\nLongitud 3D: ${measurementValue(Math.hypot(b.x-a.x,b.y-a.y,b.z-a.z))}`;}
    props.append(pre);
   }
   appendStyles(entities);
@@ -298,7 +299,7 @@ export function installDrafting(adapter:Adapter) {
    if(hit.kind==='point')element(overlay,'rect',{x:x-5,y:y-5,width:10,height:10,fill:'none',stroke:'#69f5b6'});
    else if(hit.kind==='line')element(overlay,'path',{d:`M${x-6},${y} L${x},${y-6} L${x+6},${y} L${x},${y+6} Z`,fill:'none',stroke:'#69f5b6'});
    else element(overlay,'circle',{cx:x,cy:y,r:8,fill:'none',stroke:'#69f5b6'});
-   command().textContent+=` · ${snapLabels[hit.kind]} · X ${hit.point.x} · Y ${hit.point.y} · Z ${hit.point.z}`;
+   command().textContent+=` · ${snapLabels[hit.kind]} · X ${measurementNumber(hit.point.x,1,false)} · Y ${measurementNumber(hit.point.y,1,false)} · Z ${measurementNumber(hit.point.z,1,false)} ${displayUnit()}`;
   }
  }
  function queue(){if(!frame)frame=requestAnimationFrame(()=>{frame=0;draw();});}
@@ -314,12 +315,14 @@ export function installDrafting(adapter:Adapter) {
   byId('tool-select').click();ensure();mode=type;pending=undefined;cursor=undefined;
   viewport.classList.add('drafting-mode');hint();changed();byId<HTMLDetailsElement>('draw-menu').open=false;
  }
- byId('draft-elevation').oninput=()=>{hint();queue();};
+ byId('draft-elevation').oninput=()=>{try{planeSource=inputToSource(Number(byId<HTMLInputElement>('draft-elevation').value)||0);}catch{command().textContent='Asigna las unidades del archivo antes de convertir la elevación.';}hint();queue();};
  byId('draw-point').onclick=()=>start('POINT');
  byId('draw-line').onclick=()=>start('LINE');
  byId('draw-new-file').onclick=()=>{newFile();changed();hint();};
  byId('draw-coordinates').onclick=()=>{
   if(mode==='select')start('LINE');if(mode==='select')return;
+  if(measurementFactor()===undefined){byId('notice').textContent='Asigna las unidades del archivo en General antes de introducir coordenadas convertidas.';byId('notice').hidden=false;return;}
+  dialog.querySelector('p')!.textContent='Este = X · Norte = Y · Elevación = Z · '+displayUnit();
   const fields=byId('draft-coordinate-fields');fields.replaceChildren();
   for(let i=0;i<(mode==='POINT'?1:2);i++){
    const group=document.createElement('fieldset'),legend=document.createElement('legend');
@@ -327,7 +330,7 @@ export function installDrafting(adapter:Adapter) {
    for(const [axis,label] of [['x','Este (X)'],['y','Norte (Y)'],['z','Elevación (Z)']]){
     const l=document.createElement('label'),input=document.createElement('input');
     l.textContent=label;input.type='number';input.step='any';input.required=true;input.name=axis+i;
-    input.value=axis==='z'?String(elevation()):'';l.append(input);group.append(l);
+    input.value=axis==='z'?byId<HTMLInputElement>('draft-elevation').value:'';l.append(input);group.append(l);
    }
    fields.append(group);
   }
@@ -335,11 +338,12 @@ export function installDrafting(adapter:Adapter) {
  };
  dialog.querySelector('form')!.onsubmit=e=>{
   e.preventDefault();const form=new FormData(dialog.querySelector('form')!);
-  const points=Array.from({length:mode==='POINT'?1:2},(_,i)=>({x:Number(form.get('x'+i)),y:Number(form.get('y'+i)),z:Number(form.get('z'+i))}));
+  const points=Array.from({length:mode==='POINT'?1:2},(_,i)=>({x:inputToSource(Number(form.get('x'+i))),y:inputToSource(Number(form.get('y'+i))),z:inputToSource(Number(form.get('z'+i)))}));
   if(points.length===2&&points.every(p=>p.x===points[0].x&&p.y===points[0].y&&p.z===points[0].z)){byId('draft-error').textContent='Los extremos deben ser distintos.';return;}
   commit(points);dialog.close();
  };
  byId('draft-cancel').onclick=()=>dialog.close();
+ window.addEventListener('mx:unitschange',()=>{byId<HTMLInputElement>('draft-elevation').value=String(planeSource*(measurementFactor()??1));showProperties();hint();queue();});
  function download(files:DxfSource[],name:string) {
   const url=URL.createObjectURL(new Blob([writeScopeDxf(files)],{type:'application/dxf'})),a=document.createElement('a');
   a.href=url;a.download=name.replace(/\.dxf$/i,'')+'.dxf';a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);

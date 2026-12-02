@@ -1,5 +1,9 @@
+import {measurementNumber,displayUnit,inputToSource,measurementFactor} from './measurement-units';
+const formatLength=(n:number,power=1)=>measurementNumber(n,power);
+const formatCoordinate=(n:number)=>measurementNumber(n,1,false);
+const coordinateText=(p:{x:number;y:number;z?:number})=>[p.x,p.y,p.z??0].map(formatCoordinate).join('\t');
 import type {Pick, Point, Shape} from './geometry';
-import {coordinateText, formatAngle, formatAzimuth, formatCoordinate, formatLength, formatSlope, pairInfo, polylineSummary, segmentCount, segmentInfo, surfaceSummary, vertexInfo} from './mining-metrics.ts';
+import {formatAngle, formatAzimuth, formatSlope, pairInfo, polylineSummary, segmentCount, segmentInfo, surfaceSummary, vertexInfo} from './mining-metrics.ts';
 
 /** Everything the panel needs from the CAD tools, so the renderer stays free of viewer internals. */
 export interface PanelContext {
@@ -93,8 +97,8 @@ function entity(host: HTMLElement, pick: Pick, ctx: PanelContext) {
     const {dl} = group(host, 'Medidas');
     row(dl, 'Triángulos', m.triangles.toLocaleString('es-PE'));
     row(dl, 'Vértices', m.vertices.toLocaleString('es-PE'));
-    row(dl, 'Área en planta', `${formatLength(m.planArea)} ${u}²`);
-    row(dl, 'Área superficial 3D', `${formatLength(m.area3d)} ${u}²`);
+    row(dl, 'Área en planta', `${formatLength(m.planArea,2)} ${u}²`);
+    row(dl, 'Área superficial 3D', `${formatLength(m.area3d,2)} ${u}²`);
     const g = group(host, 'Geometría · extensión');
     row(g.dl, 'Este mín / máx', `${formatCoordinate(m.min.x)} / ${formatCoordinate(m.max.x)}`);
     row(g.dl, 'Norte mín / máx', `${formatCoordinate(m.min.y)} / ${formatCoordinate(m.max.y)}`);
@@ -120,7 +124,7 @@ function entity(host: HTMLElement, pick: Pick, ctx: PanelContext) {
   row(dl, 'Cota mín / máx', `${formatCoordinate(m.zMin)} / ${formatCoordinate(m.zMax)}`);
   if (!s.closed) { row(dl, 'Desnivel (inicio → fin)', `${formatLength(m.rise)} ${u}`); row(dl, 'Pendiente promedio', formatSlope(m.averageSlope)); }
   else row(dl, 'Desnivel (máx − mín)', `${formatLength(m.zMax - m.zMin)} ${u}`);
-  if (m.area !== undefined) { row(dl, 'Área XY (en planta)', `${formatLength(m.area)} ${u}²`); row(dl, 'Perímetro 2D', `${formatLength(m.perimeter!)} ${u}`); }
+  if (m.area !== undefined) { row(dl, 'Área XY (en planta)', `${formatLength(m.area,2)} ${u}²`); row(dl, 'Perímetro 2D', `${formatLength(m.perimeter!)} ${u}`); }
   const g = group(host, 'Geometría');
   row(g.dl, 'Inicio', pointLine(s.nodes[0]));
   if (!s.closed) row(g.dl, 'Fin', pointLine(s.nodes.at(-1)!));
@@ -156,8 +160,8 @@ function vertex(host: HTMLElement, pick: Pick, ctx: PanelContext) {
   const {dl, details} = group(host, 'Coordenadas');
   if (isSession(pick.shape) && !pick.shape.surface) {
     for (const [label, key] of [['Este (X)', 'x'], ['Norte (Y)', 'y'], ['Cota (Z)', 'z']] as const) {
-      const input = element('input'); input.type = 'number'; input.step = 'any'; input.value = String(p[key] ?? 0); input.setAttribute('aria-label', label);
-      input.onchange = () => { const value = Number(input.value); if (Number.isFinite(value)) ctx.moveVertex(pick.shape, pick.index!, {...p, [key]: value}); };
+      const input = element('input'); input.type = 'number'; input.step = 'any'; input.value = String((p[key]??0)*(measurementFactor()??1)); input.setAttribute('aria-label', label);
+      input.onchange = () => { const value = Number(input.value); if (Number.isFinite(value)) ctx.moveVertex(pick.shape, pick.index!, {...p, [key]: inputToSource(value)}); };
       row(dl, label, input);
     }
   } else coordinateRows(dl, p);
@@ -206,10 +210,11 @@ const pickTitle = (pick: Pick, s: Shape) => {
 };
 
 export function renderSelection(host: HTMLElement, picks: Pick[], ctx: PanelContext) {
+  ctx={...ctx,unit:displayUnit()};
   host.replaceChildren();
   if (!picks.length) {
     host.append(element('p', 'small-note', `Sin selección · Layer activo: ${ctx.activeLayer || '—'}`));
-    host.append(element('p', 'small-note', 'Clic: vértice, segmento o entidad. Mayús + clic suma a la selección. Esc limpia.'));
+    host.append(element('p', 'small-note', 'Clic: seleccionar entidad. Los vértices requieren activar Editar vértices en General. Mayús + clic suma a la selección. Esc limpia.'));
     return;
   }
   if (picks.length > 1) { host.append(element('h3', 'prop-title', `${picks.length} elementos seleccionados`)); multiple(host, picks, ctx); return; }

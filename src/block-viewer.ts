@@ -1,3 +1,4 @@
+import {measurementNumber,measurementValue,displayUnit} from './measurement-units';
 import {checkOverviewLegend,equalOverviewIntervals,overviewDefaultLegend,overviewLegendModel} from './dm-overview-legend';
 import {largeDm,type DmBounds,type DmSectorRequest,type readDmSector,type DmOverview,type DmOverviewRequest} from './datamine-sectors';
 import {draftProjection,draftCapture} from './three-drafting';
@@ -431,6 +432,7 @@ export class BlockViewer{
  private renderLegend(){if(!this.legendBox.querySelector('strong'))return;const l=this.legends[this.active];this.legendBox.querySelector('strong')!.textContent=l.name+' · '+l.field+(l.units?' ('+l.units+')':'');this.legendContent.replaceChildren();if(l.mode==='continuous'){const gradient=document.createElement('div');gradient.style.cssText=`height:14px;background:linear-gradient(to right,${l.low},${l.high})`;gradient.setAttribute('aria-label','Escala continua');this.legendContent.append(gradient);}const rows=this.legendRows();let loaded=0;const more=()=>{const end=Math.min(loaded+200,rows.length);for(let i=loaded;i<end;i++){const row=document.createElement('div'),swatch=document.createElement('i'),text=document.createElement('span');swatch.style.background=rows[i].color;text.textContent=rows[i].label;row.append(swatch,text);this.legendContent.append(row);}loaded=end;if(loaded<rows.length){const b=btn(`Más entradas (${loaded}/${rows.length})`,()=>{b.remove();more();});this.legendContent.append(b);}};more();const fixed=document.createElement('small');fixed.textContent='Límites fijos · modelo completo';this.legendContent.append(fixed);}
  private cutsUI(host:HTMLElement){const note=document.createElement('p');note.textContent='Franjas por centroide: cambian visibles y CSV. Recorte GPU sin tapas: solo recorta la imagen; no altera recuentos ni CSV.';host.append(note);for(const type of ['Franjas','Recorte GPU'])for(const [k,label]of [['x','Este'],['y','Norte'],['z','Elevación']]){const row=document.createElement('label');row.textContent=type+' · '+label;const min=inp('','number',()=>{}),max=inp('','number',()=>{});min.placeholder='Mínimo';max.placeholder='Máximo';min.dataset.projectCut=type+'|'+k+'|0';max.dataset.projectCut=type+'|'+k+'|1';row.append(min,max,btn('Aplicar',()=>{const a=Number(min.value),b=Number(max.value);if(!min.value||!max.value||!Number.isFinite(a)||!Number.isFinite(b)||a>b){this.fail('Introduce límites válidos.');return;}(type==='Franjas'?this.spatial:this.clips)[k]=[a,b];this.updateClips();this.apply();}),btn('Quitar',()=>{delete(type==='Franjas'?this.spatial:this.clips)[k];min.value=max.value='';this.updateClips();this.apply();}));host.append(row);}host.append(btn('Aislar seleccionado',()=>{if(this.selected===undefined){this.fail('Selecciona un bloque.');return;}this.isolate=this.selected;this.apply();}),btn('Ocultar seleccionado',()=>{if(this.selected!==undefined){this.hidden.add(this.selected);this.apply();}}),btn('Restablecer vista completa',()=>{this.spatial={};this.clips={};this.hidden.clear();this.isolate=undefined;host.querySelectorAll<HTMLInputElement>('input').forEach(i=>i.value='');this.filter={join:'AND',children:[]};this.draft=structuredClone(this.filter);this.renderFilters();this.updateClips();this.apply();this.fit();}));}
  private updateClips(){const planes:any[]=[];for(const [k,r]of Object.entries(this.clips)){const a='xyz'.indexOf(k),n=[0,0,0];n[a]=1;planes.push(new T.Plane(new T.Vector3(...n),this.localOrigin[a]-r[0]));n[a]=-1;planes.push(new T.Plane(new T.Vector3(...n),r[1]-this.localOrigin[a]));}this.material.clippingPlanes=planes;this.outline.material.clippingPlanes=planes;this.request();}
+ refreshMeasurements(){if(this.source)this.select(this.selected);}
  private updateStats(){const ranges:Record<string,unknown>={};for(const c of this.model.columns)if(c.numeric){let min=Infinity,max=-Infinity,nulls=0;for(const i of this.filtered){const v=value(c,i);if(typeof v==='number'){min=Math.min(min,v);max=Math.max(max,v);}else nulls++;}ranges[c.name]={min:Number.isFinite(min)?min:null,max:Number.isFinite(max)?max:null,nulls};}this.stats.textContent=JSON.stringify({count:this.filtered.length,ranges,volume:null,note:'Volumen agregado no disponible: solapes/jerarquías sin verificar. Volumen individual = XINC × YINC × ZINC. No se infieren toneladas ni ley ponderada.'},null,2);}
  private select(row?:number){
   if(row!==undefined)document.getElementById('viewport')?.dispatchEvent(new CustomEvent('mx:objectselect'));
@@ -438,15 +440,15 @@ export class BlockViewer{
   if(row===undefined)this.props.textContent='Selecciona un bloque. Escape limpia la selección.';
   else{
    const i=row*3,dimensions=[...this.model.sizes.slice(i,i+3)],units=this.model.units||'ud';
-   const fmt=(n:number)=>n.toLocaleString('es-PE',{maximumFractionDigits:4});
+   const fmt=(n:number)=>measurementNumber(n,1,false);
    const rgb=new T.Color();const instance=this.rows.indexOf(row);
    this.mesh.getColorAt(instance,rgb);
    this.outline.matrixAutoUpdate=false;this.outline.matrix.copy(this.matrix(row));
    const dl=document.createElement('dl');
    for(const [name,value] of [
     ['Coordenadas XYZ',[...this.model.positions.slice(i,i+3)].map(fmt).join(' / ')],
-    ['Dimensiones',dimensions.map(fmt).join(' × ')+' '+units],
-    ['Volumen',fmt(dimensions.reduce((product,size)=>product*size,1))+' '+units+'³'],
+    ['Dimensiones',dimensions.map(fmt).join(' × ')+' '+displayUnit()],
+    ['Volumen',measurementValue(dimensions.reduce((product,size)=>product*size,1),3)],
     ['Color','#'+rgb.getHexString()],
     ['Representación',this.material.wireframe?'Alámbrico':'Sólido']
    ]){
