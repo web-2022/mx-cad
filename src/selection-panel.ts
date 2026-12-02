@@ -73,6 +73,8 @@ function general(host: HTMLElement, shapes: Shape[], ctx: PanelContext) {
   } else row(dl, 'Layer', layers.size === 1 ? [...layers][0] : 'Varios');
   const editor = ctx.colorEditor(shapes);
   if (editor) row(dl, 'Color', editor);
+  // DXF handle: lets the designer find the same entity in AutoCAD or another CAD.
+  if (shapes.length === 1) { const handle = shapes[0].entity?.handle; if (handle) row(dl, 'Identificador', String(handle)); }
   const origins = new Set(shapes.map(s => s.origin));
   row(dl, 'Origen', origins.size === 1 ? [...origins][0] : 'Varios');
   if (shapes.some(s => s.approximate)) host.append(element('p', 'small-note', 'Arcos y círculos se miden con segmentos aproximados.'));
