@@ -4,7 +4,7 @@ import {solidVertices} from '../../../solid-order';
 import { hatchBoundaries } from '../../../hatch-geometry';
 import { applyByBlockColorInheritance, layerVisible, resolveCadColor, resolveFillColor, type CadColorContrastMode } from '../core/color.js';
 import { computeCadDocumentBounds, resolveCadFitBounds } from '../core/bounds.js';
-import { arcPoints, boundsValid, bulgeToPolylinePoints, clamp, ellipsePoints, emptyBounds, isFinitePoint, stripMTextFormatting, xy } from '../core/geometry.js';
+import { arcPoints, boundsValid, bulgeArc, bulgeExtrema, bulgeToPolylinePoints, curveSegmentsForPixels, clamp, ellipsePoints, emptyBounds, includePoint, isFinitePoint, stripMTextFormatting, xy } from '../core/geometry.js';
 import { cadEntityWorldStrokeWidth, inferEntityKind, isCadPolylineClosed } from '../core/entity.js';
 import { applyByBlockLineTypeInheritance, createDashedCadPrimitives, resolveCadLinePattern, transformCadLineTypeGlyph, type CadLineTypeMarker } from '../core/linetype.js';
 import { createCadSceneDocument } from '../core/scene.js';
@@ -135,6 +135,8 @@ export class CadCanvasRenderer {
   private prepared=new WeakMap<CadDocument,{document:CadDocument;curves:WeakMap<CadEntity,CadPoint2D[]>;inserts:WeakMap<CadEntity,CadEntity[]>;hatches:WeakMap<CadEntity,ReturnType<typeof hatchBoundaries>>}>();
   private lineGroups=new WeakMap<CadDocument,CadEntity[][]>();
   private frame=0;
+  private polylineBounds=new WeakMap<CadEntity,CadBounds>();
+  private polylineCache=new WeakMap<CadEntity,{bucket:number;points:CadPoint2D[]}>();
   private curveCache=new WeakMap<CadEntity,CadPoint2D[]>();
   private insertCache=new WeakMap<CadEntity,CadEntity[]>();
   private hatchCache=new WeakMap<CadEntity,ReturnType<typeof hatchBoundaries>>();
@@ -180,6 +182,7 @@ export class CadCanvasRenderer {
 
   setDocument(document: CadDocument, view?:ViewState): void {
     if(!view){this.lineGroups.delete(document);if(this.sourceDocument!==document)this.imageCache.clear();}
+    if(this.sourceDocument!==document||!view){this.polylineCache=new WeakMap();this.polylineBounds=new WeakMap();}
     this.sourceDocument=document;
     let cached=view?this.prepared.get(document):undefined;
     if(!cached){cached={document:createCadSceneDocument(document),curves:new WeakMap(),inserts:new WeakMap(),hatches:new WeakMap()};if(view)this.prepared.set(document,cached);}
@@ -490,17 +493,34 @@ export class CadCanvasRenderer {
     const vertices = (e.vertices ?? e.points) as Array<CadPoint3D & { bulge?: number }> | undefined;
     if (!Array.isArray(vertices) || vertices.length < 2) return this.markSkipped(String(e.type));
     const closed = isCadPolylineClosed(e);
-    const pts: CadPoint2D[] = [];
-    const pairs = closed ? vertices.length : vertices.length - 1;
-    for (let i = 0; i < pairs; i++) {
-      const p1 = vertices[i];
-      const p2 = vertices[(i + 1) % vertices.length];
-      if (!isFinitePoint(p1) || !isFinitePoint(p2)) continue;
-      const segment = bulgeToPolylinePoints(p1, p2, Number(p1.bulge ?? 0));
-      if (pts.length > 0) segment.shift();
-      pts.push(...segment);
+    let bounds = this.polylineBounds.get(e);
+    if (!bounds) {
+      bounds=emptyBounds();
+      for(const p of vertices)if(isFinitePoint(p))includePoint(bounds,p);
+      for(let i=0;i<vertices.length-(closed?0:1);i++){
+        const a=vertices[i],b=vertices[(i+1)%vertices.length];
+        if(isFinitePoint(a)&&isFinitePoint(b))for(const p of bulgeExtrema(a,b,Number(a.bulge??0)))includePoint(bounds,p);
+      }
+      this.polylineBounds.set(e,bounds);
     }
-    this.strokeWorldPolyline(e, pts, closed);
+    const lo=this.worldToScreen({x:bounds.minX,y:bounds.minY}),hi=this.worldToScreen({x:bounds.maxX,y:bounds.maxY});
+    if(hi.x < -130 || lo.x > this.cssWidth+130 || lo.y < -130 || hi.y > this.cssHeight+130){this.stats.skipped++;return;}
+    // Reuse tessellation during pan; rebuild only after crossing a zoom bucket.
+    const bucket = Math.ceil(Math.log2(Math.max(1e-12, Math.abs(this.view.scale))));
+    let cached = this.polylineCache.get(e);
+    if (!cached || cached.bucket !== bucket) {
+      const pts: CadPoint2D[] = [], pairs = closed ? vertices.length : vertices.length - 1;
+      for (let i = 0; i < pairs; i++) {
+        const p1 = vertices[i], p2 = vertices[(i + 1) % vertices.length];
+        if (!isFinitePoint(p1) || !isFinitePoint(p2)) continue;
+        const bulge = Number(p1.bulge ?? 0), arc = bulgeArc(p1, p2, bulge);
+        const segment = bulgeToPolylinePoints(p1, p2, bulge, arc ? curveSegmentsForPixels(arc.radius, 2 ** bucket) : 32);
+        if (pts.length) segment.shift();
+        for (const point of segment) pts.push(point);
+      }
+      cached = {bucket, points: pts};this.polylineCache.set(e, cached);
+    }
+    this.strokeWorldPolyline(e, cached.points, closed);
   }
 
   private drawEllipse(e: CadEntity): void {

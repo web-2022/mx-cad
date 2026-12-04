@@ -1,3 +1,4 @@
+import {measurementSettings,restoreMeasurementSettings,unitKey,unitDefinitions} from './measurement-units';
 import {largeDm} from './datamine-sectors';
 import {draftStore,validateDrafts} from './drafting-data';
 import type { Blocks } from './block-data';
@@ -41,6 +42,8 @@ export class ProjectManager {
     private infoCache = new WeakMap<Blocks, string>();
     private selected?: string;
     private saved = '';
+    get activeFileId(){return this.active;}
+    measurementSceneContext(){if(!this.composite)return undefined;const entries=this.entries.filter(e=>e.visible&&(this.docs.has(e.id)||this.models.has(e.id))),units=entries.map(e=>{const d=this.docs.get(e.id);return unitKey(d?.header?.$INSUNITS??d?.header?.INSUNITS??d?.units??this.models.get(e.id)?.units)??measurementSettings.assignments[e.id];});const common=units.length&&units.every(u=>u&&u===units[0])?units[0]:undefined;return{id:'scene:'+entries.map(e=>e.id).join(','),unit:common,name:'Vista conjunta · '+(common?unitDefinitions[common].label:'unidades no declaradas o incompatibles'),blocked:!common};}
     private busy = false;
     private composite = false;
     private compositeState: any = null;
@@ -87,6 +90,7 @@ export class ProjectManager {
         if (snapshot.info)
             this.infos.set(e.id, snapshot.info);
     }
+    layersChanged(){this.snapshot();this.render();}
     resource(file: File) {
         const e = this.entries.find(e => e.id === this.active);
         if (e && !this.composite) {
@@ -125,7 +129,7 @@ export class ProjectManager {
             const added:ProjectEntry[]=[];
             for (const file of models) {
                 const e: ProjectEntry = { id: crypto.randomUUID(), file, companions: files.filter(f => !modelFile(f.name)), resources: [], state: null, visible: true, opacity: 1 };
-                this.entries.push(e);
+                e.expanded=previousIDs.size===0&&models.length===1&&/\.(dwg|dxf)$/i.test(e.file.name);this.entries.push(e);
                 if (e&&!await this.activate(e)) {
                     this.entries = this.entries.filter(x => x !== e);
                 }else added.push(e);
@@ -187,7 +191,7 @@ export class ProjectManager {
         this.close();
         this.render();
         try {
-            await this.activate(e);
+            await this.activate(e);if(/\.(dwg|dxf)$/i.test(e.file.name))e.expanded=true;
         }
         catch (error) {
             this.adapter.notice('No se restauró todo el estado: ' + String(error), true);
@@ -291,7 +295,7 @@ export class ProjectManager {
         this.snapshot();
         this.render();
         try {
-            const text = await writeProject(this.entries, this.active, this.adapter.light(), this.composite, this.composite ? this.compositeState : null, { drawings: draftStore.files, activeDrawing: draftStore.activeId??null, selected: this.selected??null, rightCollapsed: document.querySelector('.shell')!.classList.contains('right-collapsed'), leftCollapsed: document.querySelector('.shell')!.classList.contains('left-collapsed') }), url = URL.createObjectURL(new Blob([text], { type: 'application/json' })), a = document.createElement('a');
+            const text = await writeProject(this.entries, this.active, this.adapter.light(), this.composite, this.composite ? this.compositeState : null, { measurements:measurementSettings, drawings: draftStore.files, activeDrawing: draftStore.activeId??null, selected: this.selected??null, rightCollapsed: document.querySelector('.shell')!.classList.contains('right-collapsed'), leftCollapsed: document.querySelector('.shell')!.classList.contains('left-collapsed') }), url = URL.createObjectURL(new Blob([text], { type: 'application/json' })), a = document.createElement('a');
             a.href = url;
             a.download = 'proyecto.mxproject';
             a.click();
@@ -322,6 +326,7 @@ export class ProjectManager {
                 throw Error('Proyecto demasiado grande.');
             const p = await readProject(await file.text());
             const restoredDrafts=validateDrafts(p.ui?.drawings??[]);
+            const restoredMeasurements=p.ui?.measurements??null;
             this.entries = p.entries;
             this.active = undefined;
             this.docs = new Map();
@@ -347,7 +352,7 @@ export class ProjectManager {
                 if (this.composite && p.combinedState)
                     await this.adapter.restore(p.combinedState, []);
             }
-            draftStore.files=restoredDrafts;draftStore.activeId=restoredDrafts.find(d=>d.id===p.ui?.activeDrawing)?.id;window.dispatchEvent(new Event('mx:drafts-restored'));
+            restoreMeasurementSettings(restoredMeasurements);window.dispatchEvent(new Event('mx:unitschange'));draftStore.files=restoredDrafts;draftStore.activeId=restoredDrafts.find(d=>d.id===p.ui?.activeDrawing)?.id;window.dispatchEvent(new Event('mx:drafts-restored'));
             this.saved = this.fingerprint();
         }
         catch (error) {
@@ -384,7 +389,7 @@ export class ProjectManager {
             this.render();
         }
     }
-    private fingerprint() { this.snapshot(); return JSON.stringify([draftStore.files,draftStore.activeId,this.entries.map(e => ({ id: e.id, label: e.label, visible: e.visible, opacity: e.opacity, color: e.color, state: e.state }))]); }
+    private fingerprint() { this.snapshot(); return JSON.stringify([measurementSettings,draftStore.files,draftStore.activeId,this.entries.map(e => ({ id: e.id, label: e.label, visible: e.visible, opacity: e.opacity, color: e.color, state: e.state }))]); }
     private async confirmReplace() {
         if ((!this.entries.length&&!draftStore.files.length) || this.fingerprint() === this.saved)
             return true;
@@ -414,8 +419,8 @@ export class ProjectManager {
     render(rebuildTree = true) {
         this.adapter.locked?.(this.busy);
         const host = document.getElementById('project-tree')!;
-        if (rebuildTree)
-            host.replaceChildren();
+        const layerEditor=document.getElementById('cad-edit-tools')!;
+        if(rebuildTree){document.querySelector('.sidebar')!.append(layerEditor);host.replaceChildren();}
         const button = (text: string, action: () => void) => { const b = document.createElement('button'); b.type = 'button'; b.textContent = text; b.disabled = this.busy; b.onclick = action; return b; };
         if (rebuildTree) {
             if (!this.composite && this.entries.length > 1)
@@ -479,7 +484,7 @@ export class ProjectManager {
                         row.append(toggle, button(key, () => { this.inspect(e); const info = document.getElementById('project-properties')!; const label = document.createElement('p'); label.textContent = 'Capa: ' + key + ' · ' + (layer.isVisible === false ? 'Oculta' : 'Visible') + ' · Color: ' + String(layer.color ?? 'BYLAYER'); info.append(label); }));
                         section.append(row);
                     }
-                    branch.append(section);
+                    if(this.composite||e.id!==this.active)branch.append(section);
                     const spaces = document.createElement('details'), label = document.createElement('summary');
                     label.textContent = 'Model y Layouts';
                     spaces.append(label, button('Model', () => void this.openSpace(e, 'model')));
@@ -550,7 +555,9 @@ export class ProjectManager {
         const tools = document.getElementById('model-tools')!;
         const scene = this.adapter.context?.() ?? this.adapter.capture().state;
         tools.hidden = !!selected && selected.id !== (scene?.mixed?.active ?? this.active);
-        document.getElementById('cad-edit-tools')!.hidden = this.composite || !!selected && selected.id !== this.active;
+        layerEditor.hidden=this.composite||!!this.models.get(this.active??'')||!!this.infos.get(this.active??'');
+        const activeBranch=Array.from(host.querySelectorAll<HTMLElement>('[data-file]')).find(b=>b.dataset.file===this.active);
+        if(activeBranch&&!layerEditor.hidden)activeBranch.append(layerEditor);
         const legacy = document.querySelector<HTMLElement>('.properties>.panel-content');
         if (legacy)
             legacy.hidden = !!selected && selected.id !== this.active;
@@ -559,7 +566,8 @@ export class ProjectManager {
             heading.textContent = e.label ?? e.file.name;
             panel.append(heading);
             const info = document.createElement('p');
-            info.textContent = (e.file.name.split('.').pop() ?? '').toUpperCase() + ' · ' + (model?.units ?? doc?.units ?? 'Unidades no declaradas') + ' · ' + (model ? model.count + ' bloques' : doc ? doc.entities.length + ' entidades' : this.infos.has(e.id) ? this.infos.get(e.id).count + ' elementos' : 'Consulta individual') + ' · ' + (e.visible ? 'Visible' : 'Oculto');
+            const declaredUnit=unitKey(doc?.header?.$INSUNITS??doc?.header?.INSUNITS??doc?.units??model?.units);const assignedUnit=measurementSettings.assignments[e.id];
+            info.textContent = (e.file.name.split('.').pop() ?? '').toUpperCase() + ' · ' + (declaredUnit?'Unidades declaradas: '+unitDefinitions[declaredUnit].label:assignedUnit?'Unidades asignadas en el proyecto: '+unitDefinitions[assignedUnit].label:'Unidades no declaradas') + ' · ' + (model ? model.count + ' bloques' : doc ? doc.entities.length + ' entidades' : this.infos.has(e.id) ? this.infos.get(e.id).count + ' elementos' : 'Consulta individual') + ' · ' + (e.visible ? 'Visible' : 'Oculto');
             panel.append(info);
             if (doc) {
                 const min = doc.header?.EXTMIN ?? doc.header?.$EXTMIN, max = doc.header?.EXTMAX ?? doc.header?.$EXTMAX;

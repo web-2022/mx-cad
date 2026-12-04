@@ -27,3 +27,5 @@ test('scoped DXF reopens with complete geometry, styles and separate block defin
  assert.equal(saved.color,0x123456);
  assert.equal(saved.lineweight,35);
 });
+
+test('drawing files retain declared units through project validation and DXF export',()=>{const declared={...file,units:6};assert.equal(validateDrafts([declared])[0].units,6);assert.match(draftDxf(declared),/\$INSUNITS\n70\n6/);assert.throws(()=>validateDrafts([{...file,units:999}]));});

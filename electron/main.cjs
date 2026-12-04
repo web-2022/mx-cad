@@ -3,7 +3,7 @@ const http = require('node:http');
 const fs = require('node:fs/promises');
 const path = require('node:path');
 let server;
-const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.wasm': 'application/wasm', '.dxf': 'application/octet-stream' };
+const types = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.png': 'image/png', '.wasm': 'application/wasm', '.dxf': 'application/octet-stream' };
 app.whenReady().then(() => {
   const root = path.resolve(__dirname, '../dist');
   server = http.createServer(async (req, res) => {
