@@ -72,10 +72,11 @@ export function terrain(curves:TerrainCurve[],maxEdge=0,unit=0,progress:(message
  // Flush text in batches rather than retaining millions of individual strings.
  const chunks:string[]=[],out:string[]=[];const pair=(c:number,v:string|number)=>{out.push(String(c),String(v));if(out.length>=16384){chunks.push(out.join('\n')+'\n');out.length=0;}};
  pair(0,'SECTION');pair(2,'HEADER');pair(9,'$ACADVER');pair(1,'AC1021');pair(9,'$INSUNITS');pair(70,unit);pair(0,'ENDSEC');pair(0,'SECTION');pair(2,'ENTITIES');
- let remap=new Map<number,number>(),faces:number[][]=[];
- const flush=()=>{if(!faces.length)return;pair(0,'POLYLINE');pair(8,'VG_SUPERFICIE');pair(66,1);pair(70,64);pair(10,0);pair(20,0);pair(30,0);pair(71,remap.size);pair(72,faces.length);
-  for(const index of remap.keys()){pair(0,'VERTEX');pair(8,'VG_SUPERFICIE');pair(70,192);pair(10,points[index][0]);pair(20,points[index][1]);pair(30,points[index][2]);}
-  for(const face of faces){pair(0,'VERTEX');pair(8,'VG_SUPERFICIE');pair(70,128);pair(10,0);pair(20,0);pair(30,0);face.forEach((v,i)=>pair(71+i,v));}pair(0,'SEQEND');remap=new Map();faces=[];
+ let remap=new Map<number,number>(),faces:number[][]=[],handle=256;
+ const entity=(type:string)=>{pair(0,type);pair(5,(handle++).toString(16).toUpperCase());};
+ const flush=()=>{if(!faces.length)return;entity('POLYLINE');pair(8,'VG_SUPERFICIE');pair(66,1);pair(70,64);pair(10,0);pair(20,0);pair(30,0);pair(71,remap.size);pair(72,faces.length);
+  for(const index of remap.keys()){entity('VERTEX');pair(8,'VG_SUPERFICIE');pair(70,192);pair(10,points[index][0]);pair(20,points[index][1]);pair(30,points[index][2]);}
+  for(const face of faces){entity('VERTEX');pair(8,'VG_SUPERFICIE');pair(70,128);pair(10,0);pair(20,0);pair(30,0);face.forEach((v,i)=>pair(71+i,v));}entity('SEQEND');remap=new Map();faces=[];
  };
  for(const t of cells){if(remap.size+3>32000||faces.length>=30000)flush();faces.push(t.map(v=>{if(!remap.has(v))remap.set(v,remap.size+1);return remap.get(v)!;}));}flush();pair(0,'ENDSEC');pair(0,'EOF');
  chunks.push(out.join('\n')+'\n');
