@@ -17,3 +17,8 @@ await cp(join(root,'node_modules/node-unrar-js/LICENSE.md'),join(root,'public/li
 await cp(join(root,'docs/licenses/unrar.txt'),join(root,'public/licenses/unrar.txt'));
 
 await import('./table-reader-assets.mjs');
+
+// Constrained local terrain triangulation and its MIT arithmetic dependencies.
+for(const name of ['cdt2d','binary-search-bounds','robust-in-sphere','robust-orientation','robust-scale','robust-subtract','robust-sum','two-product','two-sum']){
+ await cp(join(root,'node_modules',name,'LICENSE'),join(root,'public/licenses',name+'.txt'));
+}

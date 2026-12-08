@@ -1,3 +1,4 @@
+import {installTerrain} from './terrain-ui';
 import {patchDxfLayerOperations} from './dxf-layer-edits';
 import {LayerPanel} from './layer-panel';
 import {layerOperations,replayLayerOperations} from './cad-layers';
@@ -504,6 +505,7 @@ const draftingCadFiles=()=>bim&&'draftCadFiles' in bim
   doc:file.doc,name:file.name,visible:(e:import('./vendor/cad/core/types').CadEntity)=>e.isVisible!==false&&file.visible(e.layer??'0')
  }))
  : documentModel?[{doc:documentModel,name:currentName,visible:draftVisibleCad}]:[];
+installTerrain(draftingCadFiles,openFiles,()=>!controller&&!projectBusy);
 installDrafting({
  otherFiles:()=>project.visibleFileNames(),
  selectCad:(p,additive)=>tools?.selectAt(p.x,p.y,additive),

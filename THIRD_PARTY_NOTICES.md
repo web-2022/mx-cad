@@ -23,3 +23,7 @@ The local modified CAD engine under src/vendor/cad is derived from @flyfish-dev/
 ## Extracción de archivos RAR
 
 `node-unrar-js` 2.0.2 (MIT, Jianrong Yu) incorpora el lector UnRAR 6.1.7 de Alexander Roshal, compilado a WebAssembly. MX CAD distribuye el lector para extraer archivos localmente. Los textos de licencia se incluyen en `licenses/node-unrar-js.txt` y `licenses/unrar.txt` de la compilación.
+
+## Superficies de curvas de nivel
+
+cdt2d 1.0.0 (MIT, Copyright 2015 Mikola Lysenko), https://github.com/mikolalysenko/cdt2d, realiza triangulación Delaunay restringida local. Sus dependencias binary-search-bounds, robust-in-sphere, robust-orientation, robust-scale, robust-subtract, robust-sum, two-product y two-sum son MIT. Sus licencias completas se distribuyen en `licenses/<nombre>.txt`.
