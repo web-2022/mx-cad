@@ -48,7 +48,7 @@ test('drawing workspace and controls adapt from phone to ultrawide',{timeout:900
       await expect(page.locator('#project-tree')).toContainText('layouts.dxf');
       await expect(page.locator('#draw-menu #draw-new-file')).toHaveCount(0);
       await page.locator('#files-panel #draw-new-file').tap();
-      await expect(page.locator('#drawing-files')).toContainText('Activo · Dibujo 1.dxf');
+      await expect(page.locator('#project-tree + #drawing-files')).toContainText('Activo · Dibujo 1.dxf');
       await expect(page.locator('#project-tree')).toContainText('layouts.dxf');
       await page.reload();
      }

@@ -75,7 +75,7 @@ export function installDrafting(adapter:Adapter) {
  const geometry=document.createElementNS(ns,'svg'),overlay=document.createElementNS(ns,'svg');
  geometry.classList.add('draft-overlay');overlay.classList.add('draft-overlay','draft-aids');
  viewport.append(geometry,overlay);
- const tree=document.createElement('section');tree.id='drawing-files';document.querySelector('.sidebar')!.append(tree);
+ const tree=byId('drawing-files');
  const props=document.createElement('section');props.id='draft-properties';document.querySelector('.properties')!.insertBefore(props,byId('project-properties'));
  const snapMenu=document.createElement('div');snapMenu.className='draft-snap-menu';
  snapMenu.setAttribute('role','group');snapMenu.setAttribute('aria-label','Snap');
