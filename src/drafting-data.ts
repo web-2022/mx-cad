@@ -1,13 +1,65 @@
 export const defaultDrawingColor = '#007FFF';
 
 export type DraftPoint={x:number;y:number;z:number};
-export type DraftEntity={id:string;type:'POINT'|'LINE';points:DraftPoint[];color?:string;lineweight?:number;markerSize?:number};
+export const draftLabels = {POINT:'Punto',LINE:'Línea',POLYGON:'Polígono',RECTANGLE:'Rectángulo',SQUARE:'Cuadrado',CIRCLE:'Circunferencia',SPHERE:'Esfera'};
+export type DraftType = keyof typeof draftLabels;
+export type DraftEntity={id:string;type:DraftType;points:DraftPoint[];color?:string;lineweight?:number;markerSize?:number};
 export type DraftFile={id:string;name:string;visible:boolean;entities:DraftEntity[];units?:number};
+export function validateDraftGeometry(type: DraftType, points: DraftPoint[]) {
+ const count = points.length;
+ if (type === 'POLYGON' ? count < 3 || count > 1000 : count !== (type === 'POINT' ? 1 : 2))
+  throw Error(type === 'POLYGON' ? 'Ingresa entre 3 y 1000 vértices.' : 'Cantidad de coordenadas incorrecta.');
+ if (points.some(p => !p || ![p.x,p.y,p.z].every(Number.isFinite))) throw Error('Hay coordenadas inválidas.');
+ if (type === 'POINT') return;
+ const [a,b] = points;
+ if (type === 'LINE') {
+  if (a.x===b.x && a.y===b.y && a.z===b.z) throw Error('Los extremos deben ser distintos.');
+ } else if (type === 'POLYGON') {
+  if (new Set(points.map(p=>`${p.x},${p.y}`)).size !== count) throw Error('Cada vértice debe tener una posición XY distinta.');
+  const area = points.reduce((sum,p,i)=>{
+   const next=points[(i+1)%count];
+   return sum+(p.x-a.x)*(next.y-a.y)-(p.y-a.y)*(next.x-a.x);
+  },0);
+  if (!Number.isFinite(area) || area===0) throw Error('El polígono debe encerrar un área en XY.');
+ } else if (type === 'RECTANGLE') {
+  if (a.x===b.x || a.y===b.y) throw Error('El rectángulo necesita ancho y alto mayores que cero.');
+ } else if (draftSize(type,points)<=0 || !Number.isFinite(draftSize(type,points))) {
+  throw Error('La dimensión debe ser un número mayor que cero.');
+ }
+}
+
+export function draftSize(type: DraftType, [a,b]: DraftPoint[]) {
+ return type==='SQUARE' ? Math.max(Math.abs(b.x-a.x),Math.abs(b.y-a.y))
+  : type==='SPHERE' ? Math.hypot(b.x-a.x,b.y-a.y,b.z-a.z)*2
+  : Math.hypot(b.x-a.x,b.y-a.y);
+}
+
+export function draftPaths(type: DraftType, points: DraftPoint[]): DraftPoint[][] {
+ if (type==='POLYGON') return [[...points,points[0]]];
+ if (type==='POINT' || type==='LINE') return [points];
+ const [a,b]=points;
+ if (type==='RECTANGLE' || type==='SQUARE') {
+  const side = type==='SQUARE' ? draftSize(type,points) : 0;
+  const x = side ? a.x + (Math.sign(b.x-a.x)||1)*side : b.x;
+  const y = side ? a.y + (Math.sign(b.y-a.y)||1)*side : b.y;
+  return [[a,{x,y:a.y,z:a.z},{x,y,z:a.z},{x:a.x,y,z:a.z},a]];
+ }
+ const radius = draftSize(type,points)/(type==='SPHERE'?2:1);
+ const ring = (axes: 'XY' | 'XZ' | 'YZ') => {
+  const vertices=Array.from({length:64},(_,i)=>{
+   const angle=i*Math.PI/32,u=radius*Math.cos(angle),v=radius*Math.sin(angle);
+   return {x:a.x+(axes==='YZ'?0:u),y:a.y+(axes==='XY'?v:axes==='YZ'?u:0),z:a.z+(axes==='XY'?0:v)};
+  });
+  return [...vertices,vertices[0]];
+ };
+ return type==='SPHERE' ? [ring('XY'),ring('XZ'),ring('YZ')] : [ring('XY')];
+}
+
 export function validateDrafts(input:unknown):DraftFile[]{
  if(!Array.isArray(input)||input.length>100)throw Error('Archivos de dibujo no válidos.');
  const ids=new Set<string>();
  return input.map((f:any)=>{if(!f||typeof f.id!=='string'||ids.has(f.id)||typeof f.name!=='string'||!f.name.trim()||f.name.length>255||typeof f.visible!=='boolean'||!Array.isArray(f.entities)||f.entities.length>100000)throw Error('Archivo de dibujo no válido.');ids.add(f.id);
- const entities=f.entities.map((e:any)=>{if(!e||typeof e.id!=='string'||!['POINT','LINE'].includes(e.type)||!Array.isArray(e.points)||e.points.length!==(e.type==='POINT'?1:2)||e.points.some((p:any)=>!p||![p.x,p.y,p.z].every(Number.isFinite)))throw Error('Entidad de dibujo no válida.');const style: Pick<DraftEntity,'color'|'lineweight'|'markerSize'> = {};
+ const entities=f.entities.map((e:any)=>{if(!e||typeof e.id!=='string'||!Object.hasOwn(draftLabels,e.type)||!Array.isArray(e.points))throw Error('Entidad de dibujo no válida.');validateDraftGeometry(e.type,e.points);const style: Pick<DraftEntity,'color'|'lineweight'|'markerSize'> = {};
  if (typeof e.color === 'string' && /^#[a-f0-9]{6}$/i.test(e.color)) style.color = e.color;
  if (Number.isInteger(e.lineweight) && e.lineweight >= 0 && e.lineweight <= 211) style.lineweight = e.lineweight;
  if (Number.isFinite(e.markerSize) && e.markerSize >= 1 && e.markerSize <= 64) style.markerSize = e.markerSize;
@@ -17,7 +69,7 @@ export const draftStore = { files: [] as DraftFile[], activeId: undefined as str
 export const lineweights = [0,5,9,13,15,18,20,25,30,35,40,50,53,60,70,80,90,100,106,120,140,158,200,211];
 
 export type DxfEntity = {
- type:'POINT'|'LINE'|'3DFACE'|'INSERT'; points:DraftPoint[]; layer:string; color?:number; aci?:number;
+ type:'POINT'|'LINE'|'3DFACE'|'INSERT'|'CIRCLE'; radius?:number; points:DraftPoint[]; layer:string; color?:number; aci?:number;
  lineweight?:number; layerColor?:number; layerAci?:number; layerWeight?:number;
  block?:string; rotation?:number; scale?:{x:number;y:number;z?:number};
  thickness?:number; extrusion?:{x:number;y:number;z?:number};
@@ -26,10 +78,13 @@ export type DxfBlock = {base:DraftPoint;entities:DxfEntity[]};
 export type DxfSource = {id:string;name:string;units:number;entities:DxfEntity[];blocks?:Map<string,DxfBlock>};
 
 export function draftSource(file:DraftFile): DxfSource {
- return {id:file.id,name:file.name,units:file.units??0,entities:file.entities.map(entity=>({
-  type:entity.type,points:entity.points,layer:'MX_DIBUJO',
-  color:parseInt((entity.color??'#ffbf35').slice(1),16),lineweight:entity.type==='LINE'?(entity.lineweight??25):undefined
- }))};
+ const entities = file.entities.flatMap((entity): DxfEntity[] => {
+  const style = {layer:'MX_DIBUJO',color:parseInt((entity.color??'#ffbf35').slice(1),16),lineweight:entity.type==='POINT'?undefined:entity.lineweight??25};
+  if (entity.type==='POINT') return [{type:'POINT',points:entity.points,...style}];
+  if (entity.type==='CIRCLE') return [{type:'CIRCLE',points:[entity.points[0]],radius:draftSize(entity.type,entity.points),...style}];
+  return draftPaths(entity.type,entity.points).flatMap(path=>path.slice(1).map((end,i)=>({type:'LINE',points:[path[i],end],...style})));
+ });
+ return {id:file.id,name:file.name,units:file.units??0,entities};
 }
 export function draftDxf(file:DraftFile) { return writeScopeDxf([draftSource(file)]); }
 export function writeScopeDxf(sources:DxfSource[]) {
@@ -71,10 +126,11 @@ export function writeScopeDxf(sources:DxfSource[]) {
   if(entity.aci!==undefined)out.push(62,entity.aci);
   if(entity.color!==undefined)out.push(420,entity.color);
   if(entity.lineweight!==undefined)out.push(370,entity.lineweight);
-  out.push(8,name,100,entity.type==='POINT'?'AcDbPoint':entity.type==='LINE'?'AcDbLine':entity.type==='INSERT'?'AcDbBlockReference':'AcDbFace');
+  out.push(8,name,100,entity.type==='POINT'?'AcDbPoint':entity.type==='LINE'?'AcDbLine':entity.type==='INSERT'?'AcDbBlockReference':entity.type==='CIRCLE'?'AcDbCircle':'AcDbFace');
   if(entity.block)out.push(2,blockNames.get(source)!.get(entity.block)!);
   const points=entity.type==='3DFACE'&&entity.points.length===3?[...entity.points,entity.points[2]]:entity.points;
   points.forEach((p,i)=>out.push(10+i,p.x,20+i,p.y,30+i,p.z));
+  if(entity.radius!==undefined)out.push(40,entity.radius);
   if(entity.scale)out.push(41,entity.scale.x,42,entity.scale.y,43,entity.scale.z??1);
   if(entity.rotation!==undefined)out.push(50,entity.rotation);
   if(entity.thickness!==undefined)out.push(39,entity.thickness);

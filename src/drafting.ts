@@ -1,6 +1,6 @@
 import {measurementNumber,measurementValue,displayUnit,inputToSource,measurementFactor,measurementUnitCode,measurementSource,unitKey,unitDefinitions} from './measurement-units';
 import type {CadEntity} from './vendor/cad/core/types';
-import {defaultDrawingColor, draftStore, draftSource, writeScopeDxf, lineweights, type DraftFile, type DraftPoint, type DraftEntity, type DxfSource} from './drafting-data';
+import {defaultDrawingColor, draftLabels, draftPaths, draftSize, validateDraftGeometry, draftStore, draftSource, writeScopeDxf, lineweights, type DraftType, type DraftFile, type DraftPoint, type DraftEntity, type DxfSource} from './drafting-data';
 
 type ScreenPoint = {x:number; y:number};
 type SnapMode = 'point' | 'line' | 'face';
@@ -13,7 +13,7 @@ type Adapter = {
  selectCad(point:ScreenPoint,additive?:boolean):void;
  cadShapes():{entity:CadEntity;points:DraftPoint[];closed:boolean}[];
 };
-type Projected = {file:DraftFile; entity:DraftEntity; points:ScreenPoint[]; node:SVGElement};
+type Projected = {file:DraftFile; entity:DraftEntity; points:ScreenPoint[]; world:DraftPoint[]; node:SVGElement};
 type Rect = {left:number; top:number; right:number; bottom:number};
 const snapLabels = {point:'Puntos y vértices', line:'Líneas y aristas', face:'Caras'};
 const ns = 'http://www.w3.org/2000/svg';
@@ -23,8 +23,9 @@ const rectangle = (a:ScreenPoint,b:ScreenPoint):Rect => ({
  left:Math.min(a.x,b.x), right:Math.max(a.x,b.x), top:Math.min(a.y,b.y), bottom:Math.max(a.y,b.y)
 });
 
-function crosses(points:ScreenPoint[],r:Rect) {
+function crosses(points:ScreenPoint[],r:Rect):boolean {
  if (points.some(p=>inside(p,r))) return true;
+ if (points.length>2) return points.slice(1).some((point,i)=>crosses([points[i],point],r));
  if (points.length!==2) return false;
  const [a,b] = points;
  const dx=b.x-a.x,dy=b.y-a.y;
@@ -86,7 +87,9 @@ export function installDrafting(adapter:Adapter) {
  const exportDialog=document.createElement('dialog');exportDialog.className='save-dialog';
  exportDialog.innerHTML='<form method="dialog"><h2></h2><p></p><ul></ul><button value="cancel">Cancelar</button><button value="export">Descargar DXF</button></form>';
  document.body.append(dialog,exportDialog);
- let mode:'select'|'POINT'|'LINE'='select',pending:DraftPoint|undefined,cursor:ScreenPoint|undefined;
+ let mode:'select'|DraftType='select',pending:DraftPoint|undefined,cursor:ScreenPoint|undefined;
+ let polygon:DraftPoint[]=[];
+ const finishButton=byId<HTMLButtonElement>('draft-finish-polygon');
  let down:{point:ScreenPoint; id:number; modify:boolean; remove:boolean}|undefined;
  let frame=0,dirty=true,lastProjection='',projected:Projected[]=[];
  const cells=new Map<string,Projected[]>(),wide:Projected[]=[];
@@ -98,8 +101,12 @@ export function installDrafting(adapter:Adapter) {
  let planeSource=0;const elevation=()=>planeSource;
  const command=()=>byId('cad-command');
  const hint=()=>{
+  finishButton.hidden=mode!=='POLYGON'||polygon.length<3;
   if(mode==='select')return;
-  command().textContent=`${mode==='POINT'?'Punto':pending?'Final de línea':'Inicio de línea'} · ${active()?.name??'Archivo de dibujo nuevo'} · ${modes.size?[...modes].map(k=>snapLabels[k]).join(', '):`Plano XY, Z = ${elevation()}`} · Esc cancela`;
+  const step=mode==='POLYGON' ? `Vértice ${polygon.length+1} · Enter cierra la figura`
+   : mode==='POINT' ? 'Marca el punto'
+   : pending ? 'Marca el extremo o el borde' : 'Marca el inicio o el centro';
+  command().textContent=`${draftLabels[mode]} · ${step} · ${active()?.name??'Archivo de dibujo nuevo'} · ${modes.size?[...modes].map(k=>snapLabels[k]).join(', '):`Plano XY, Z = ${elevation()}`} · Esc cancela`;
  };
  function changed() {
   dirty=true;renderTree();queue();
@@ -175,7 +182,7 @@ export function installDrafting(adapter:Adapter) {
    label.append(input);if(values.size>1)label.append(' · Valores distintos');props.append(label);
   }
   field('color','Color',entities);
-  if(!entities.length||entities.some(e=>e.type==='LINE'))field('lineweight','Grosor CAD (mm de impresión)',entities.filter(e=>e.type==='LINE'));
+  if(!entities.length||entities.some(e=>e.type!=='POINT'))field('lineweight','Grosor CAD (mm de impresión)',entities.filter(e=>e.type!=='POINT'));
   if(!entities.length||entities.some(e=>e.type==='POINT'))field('markerSize','Diámetro del punto (px, solo visor)',entities.filter(e=>e.type==='POINT'));
  }
  function showProperties() {
@@ -194,13 +201,18 @@ export function installDrafting(adapter:Adapter) {
   }
   openProperties();
   const entities=[...selected],entity=entities[0],heading=document.createElement('h3');
-  heading.textContent=selected.size>1?`${selected.size} entidades`:entity.type==='POINT'?'Punto':'Línea';
+  heading.textContent=selected.size>1?`${selected.size} entidades`:draftLabels[entity.type];
   props.append(heading);
   if(selected.size===1){
    const pre=document.createElement('pre');
    pre.textContent='Unidades de visualización: '+displayUnit()+'\n'+entity.points.map((p,i)=>`${i+1}: Este ${measurementNumber(p.x,1,false)}\nNorte ${measurementNumber(p.y,1,false)}\nElevación ${measurementNumber(p.z,1,false)}`).join('\n\n');
-   if(entity.points.length===2){const[a,b]=entity.points;pre.textContent+=`\nLongitud 3D: ${measurementValue(Math.hypot(b.x-a.x,b.y-a.y,b.z-a.z))}`;}
-   props.append(pre);
+   if(entity.type==='LINE'){const[a,b]=entity.points;pre.textContent+=`\nLongitud 3D: ${measurementValue(Math.hypot(b.x-a.x,b.y-a.y,b.z-a.z))}`;}
+   if (dimensionLabel[entity.type]) pre.textContent+=`\n${dimensionLabel[entity.type]}: ${measurementValue(draftSize(entity.type,entity.points))}`;
+   const editCoordinates=document.createElement('button');
+   editCoordinates.textContent='Editar coordenadas y medidas…';
+   editCoordinates.onclick=()=>openCoordinates(entity.type,entity);
+   editCoordinates.disabled=viewport.dataset.projectLocked==='true';
+   props.append(pre,editCoordinates);
   }
   appendStyles(entities);
  }
@@ -211,6 +223,7 @@ export function installDrafting(adapter:Adapter) {
  }
  function drawShape(svg:SVGSVGElement,points:ScreenPoint[],bounds:DOMRect,color:string,size=8,width=2) {
   const [a,b]=points;
+  if (points.length>2) return element(svg,'polyline',{points:points.map(p=>`${p.x-bounds.left},${p.y-bounds.top}`).join(' '),fill:'none',stroke:color,'stroke-width':width});
   return b?element(svg,'line',{x1:a.x-bounds.left,y1:a.y-bounds.top,x2:b.x-bounds.left,y2:b.y-bounds.top,stroke:color,'stroke-width':width}):
    element(svg,'circle',{cx:a.x-bounds.left,cy:a.y-bounds.top,r:size/2,fill:color});
  }
@@ -218,14 +231,14 @@ export function installDrafting(adapter:Adapter) {
   geometry.replaceChildren();projected=[];cells.clear();wide.length=0;
   for(const file of draftStore.files){
    if(!file.visible)continue;
-   for(const entity of file.entities){
-    const points=entity.points.map(adapter.project);
+   for(const entity of file.entities)for(const world of draftPaths(entity.type,entity.points)){
+    const points=world.map(adapter.project);
     if(!points.every(p=>p!==undefined))continue;
     const width=Math.max(1,(entity.lineweight??25)*96/2540);
     const node=drawShape(geometry,points,bounds,entity.color??'#ffbf35',entity.markerSize??8,width);
-    const item={file,entity,points,node};projected.push(item);
+    const item={file,entity,points,world,node};projected.push(item);
     node.style.pointerEvents=mode==='select'?'visiblePainted':'none';
-    const r=rectangle(points[0],points[1]??points[0]);
+    const r=points.reduce((box,p)=>({left:Math.min(box.left,p.x),right:Math.max(box.right,p.x),top:Math.min(box.top,p.y),bottom:Math.max(box.bottom,p.y)}), rectangle(points[0],points[0]));
     const [left,right,top,bottom]=[r.left,r.right,r.top,r.bottom].map(n=>Math.floor(n/64));
     if((right-left+1)*(bottom-top+1)>32){wide.push(item);continue;}
     for(let x=left;x<=right;x++)for(let y=top;y<=bottom;y++){
@@ -257,10 +270,10 @@ export function installDrafting(adapter:Adapter) {
    if(!modes.has(kind))continue;
    let point:DraftPoint|undefined,dist=12;
    if(kind!=='face')for(const item of near(p,dist)){
-    const [a,b]=item.points,[u,v]=item.entity.points;
     if(kind==='point'){
-     item.points.forEach((q,i)=>{const d=Math.hypot(q.x-p.x,q.y-p.y);if(d<dist){dist=d;point=item.entity.points[i];}});
-    }else if(b){
+     item.points.forEach((q,i)=>{const d=Math.hypot(q.x-p.x,q.y-p.y);if(d<dist){dist=d;point=item.world[i];}});
+    }else for(let i=1;i<item.points.length;i++){
+     const a=item.points[i-1],b=item.points[i],u=item.world[i-1],v=item.world[i];
      const t=segmentParameter(p,a,b),d=Math.hypot(a.x+(b.x-a.x)*t-p.x,a.y+(b.y-a.y)*t-p.y);
      if(d<dist){dist=d;point={x:u.x+(v.x-u.x)*t,y:u.y+(v.y-u.y)*t,z:u.z+(v.z-u.z)*t};}
     }
@@ -291,9 +304,14 @@ export function installDrafting(adapter:Adapter) {
   hint();
   const hit=cursor&&capture(cursor);
   if(!hit)return;
-  const q=adapter.project(hit.point),start=pending&&adapter.project(pending);
+  const q=adapter.project(hit.point);
   if(!q)return;
-  drawShape(overlay,start?[start,q]:[q],bounds,'#69f5b6',6);
+  const preview=mode==='POLYGON' ? [[...polygon,hit.point]]
+   : pending && mode!=='POINT' ? draftPaths(mode,[pending,hit.point]) : [[hit.point]];
+  for (const path of preview) {
+   const screen=path.map(adapter.project);
+   if(screen.every(p=>p!==undefined))drawShape(overlay,screen,bounds,defaults.color,6);
+  }
   if(hit.kind){
    const x=q.x-bounds.left,y=q.y-bounds.top;
    if(hit.kind==='point')element(overlay,'rect',{x:x-5,y:y-5,width:10,height:10,fill:'none',stroke:'#69f5b6'});
@@ -303,45 +321,116 @@ export function installDrafting(adapter:Adapter) {
   }
  }
  function queue(){if(!frame)frame=requestAnimationFrame(()=>{frame=0;draw();});}
- function commit(points:DraftPoint[]) {
-  const f=ensure(),entity:DraftEntity={id:crypto.randomUUID(),type:points.length===1?'POINT':'LINE',points,color:defaults.color};
+ function commit(type:DraftType,points:DraftPoint[]) {
+  validateDraftGeometry(type,points);
+  const f=ensure(),entity:DraftEntity={id:crypto.randomUUID(),type,points,color:defaults.color};
   if(entity.type==='POINT')entity.markerSize=defaults.markerSize;else entity.lineweight=defaults.lineweight;
   cadSelection.clear();
   edit(()=>f.entities.push(entity),()=>{f.entities=f.entities.filter(e=>e!==entity);});
-  selected.clear();selected.add(entity);pending=undefined;showProperties();hint();
+  selected.clear();selected.add(entity);pending=undefined;polygon=[];showProperties();hint();
  }
- function start(type:'POINT'|'LINE') {
+ function start(type:DraftType) {
   if(!adapter.enabled()||viewport.dataset.projectLocked==='true')return;
-  const f=ensure(),code=measurementUnitCode();if(f.units&&code&&f.units!==code){byId('notice').textContent='Las unidades del archivo de dibujo no coinciden con las de la escena. Crea un archivo de dibujo con las unidades de la escena o consulta los archivos individualmente; no se han escalado coordenadas.';byId('notice').hidden=false;return;}byId('tool-select').click();mode=type;pending=undefined;cursor=undefined;
+  const f=ensure(),code=measurementUnitCode();if(f.units&&code&&f.units!==code){byId('notice').textContent='Las unidades del archivo de dibujo no coinciden con las de la escena. Crea un archivo de dibujo con las unidades de la escena o consulta los archivos individualmente; no se han escalado coordenadas.';byId('notice').hidden=false;return;}byId('tool-select').click();mode=type;pending=undefined;polygon=[];cursor=undefined;
   viewport.classList.add('drafting-mode');hint();changed();byId<HTMLDetailsElement>('draw-menu').open=false;
  }
  byId('draft-elevation').oninput=()=>{try{planeSource=inputToSource(Number(byId<HTMLInputElement>('draft-elevation').value)||0);}catch{command().textContent='Asigna las unidades del archivo antes de convertir la elevación.';}hint();queue();};
  byId('draw-point').onclick=()=>start('POINT');
  byId('draw-line').onclick=()=>start('LINE');
  byId('draw-new-file').onclick=()=>{newFile();changed();hint();};
- byId('draw-coordinates').onclick=()=>{
-  if(mode==='select')start('LINE');if(mode==='select')return;
-  if(measurementFactor()===undefined){byId('notice').textContent='Asigna las unidades del archivo en General antes de introducir coordenadas convertidas.';byId('notice').hidden=false;return;}
-  dialog.querySelector('p')!.textContent='Este = X · Norte = Y · Elevación = Z · '+displayUnit();
-  const fields=byId('draft-coordinate-fields');fields.replaceChildren();
-  for(let i=0;i<(mode==='POINT'?1:2);i++){
-   const group=document.createElement('fieldset'),legend=document.createElement('legend');
-   legend.textContent=mode==='POINT'?'Punto':i?'Final':'Inicio';group.append(legend);
-   for(const [axis,label] of [['x','Este (X)'],['y','Norte (Y)'],['z','Elevación (Z)']]){
-    const l=document.createElement('label'),input=document.createElement('input');
-    l.textContent=label;input.type='number';input.step='any';input.required=true;input.name=axis+i;
-    input.value=axis==='z'?byId<HTMLInputElement>('draft-elevation').value:'';l.append(input);group.append(l);
+ const dimensionLabel: Partial<Record<DraftType,string>> = {CIRCLE:'Radio',SQUARE:'Lado',SPHERE:'Diámetro'};
+ function parseCoordinates(text:string) {
+  const rows=text.trim().split(/\r?\n/).filter(row=>row.trim());
+  if (!text.trim() || rows.length>1000) throw Error('Pega entre 1 y 1000 filas con X, Y y Z.');
+  return rows.map(row=>{
+   const separator=row.includes('\t')?'\t':row.includes(';')?';':undefined;
+   const values=(separator?row.trim().split(separator):row.trim().split(/[,\s]+/))
+    .map(value=>value.trim()).map(value=>value && Number(separator?value.replace(',','.'):value));
+   if ((values.length!==2 && values.length!==3)||!values.every(Number.isFinite)) throw Error('Cada fila necesita X, Y y opcionalmente Z.');
+   const [x,y,z]=values as number[];
+   return {x,y,z:z??(elevation()*(measurementFactor()??1))};
+  });
+ }
+ function openCoordinates(type:DraftType, editing?:DraftEntity) {
+  if (!adapter.enabled() || viewport.dataset.projectLocked==='true') return;
+  const factor=measurementFactor();
+  if(factor===undefined){byId('notice').textContent='Asigna las unidades en General antes de introducir coordenadas convertidas.';byId('notice').hidden=false;return;}
+  byId<HTMLDetailsElement>('draw-menu').open=false;
+  const form=dialog.querySelector('form')!,fields=byId('draft-coordinate-fields'),error=byId('draft-error');
+  form.querySelector('h2')!.textContent=(editing?'Editar ':'Crear ')+draftLabels[type].toLowerCase();
+  form.querySelector('p')!.textContent='Este = X · Norte = Y · Elevación = Z · '+displayUnit();
+  form.querySelector<HTMLButtonElement>('button[type=submit]')!.textContent=editing?'Aplicar cambios':'Crear';
+  fields.replaceChildren();
+  const dimension=dimensionLabel[type],count=type==='POINT'||dimension?1:2;
+  const numberField=(group:HTMLElement,label:string,name:string,value:string)=>{
+   const l=document.createElement('label'),input=document.createElement('input');
+   l.textContent=label;input.type='number';input.step='any';input.required=true;input.name=name;input.value=value;
+   l.append(input);group.append(l);return input;
+  };
+  const paste=document.createElement('textarea'),pasteLabel=document.createElement('label');
+  pasteLabel.textContent=type==='POLYGON'?'Vértices, uno por fila':'Pegar coordenadas, una fila por punto';
+  paste.rows=type==='POLYGON'?6:3;paste.placeholder='350000 8400000 4500';pasteLabel.append(paste);
+  if(type==='POLYGON'){
+   paste.value=(editing?.points??polygon).map(p=>[p.x,p.y,p.z].map(v=>v*factor).join(' ')).join('\n');
+   fields.append(pasteLabel);
+  } else {
+   for(let i=0;i<count;i++){
+    const group=document.createElement('fieldset'),legend=document.createElement('legend');
+    legend.textContent=type==='POINT'?'Punto':type==='CIRCLE'||type==='SPHERE'?'Centro':i?'Final o esquina opuesta':'Inicio o esquina';
+    group.append(legend);
+    const p=editing?.points[i]??(!i?pending:undefined);
+    for (const [axis,label] of [['x','Este (X)'],['y','Norte (Y)'],['z','Elevación (Z)']] as const)
+     numberField(group,label,axis+i,p?String(p[axis]*factor):axis==='z'?String(elevation()*factor):'');
+    fields.append(group);
    }
-   fields.append(group);
+   if(dimension)numberField(fields,dimension,'dimension',editing?String(draftSize(type,editing.points)*factor):'');
+   const apply=document.createElement('button');apply.type='button';apply.textContent='Aplicar coordenadas pegadas';
+   apply.onclick=()=>{
+    try {
+     const coords=parseCoordinates(paste.value);
+     if(coords.length!==count)throw Error(`Se necesitan ${count} filas de coordenadas.`);
+     coords.forEach((p,i)=>{for(const [axis,value] of Object.entries(p))(form.elements.namedItem(axis+i) as HTMLInputElement).value=String(value);});
+     error.textContent='';
+    }catch(cause){error.textContent=String(cause instanceof Error?cause.message:cause);}
+   };
+   pasteLabel.append(apply);fields.append(pasteLabel);
   }
-  byId('draft-error').textContent='';dialog.showModal();
+  error.textContent='';
+  form.onsubmit=event=>{
+   event.preventDefault();
+   try {
+    const values=new FormData(form);
+    const displayPoints=type==='POLYGON'?parseCoordinates(paste.value):Array.from({length:count},(_,i)=>({x:Number(values.get('x'+i)),y:Number(values.get('y'+i)),z:Number(values.get('z'+i))}));
+    const points=displayPoints.map(p=>({x:inputToSource(p.x),y:inputToSource(p.y),z:inputToSource(p.z)}));
+    if(dimension){
+     const size=inputToSource(Number(values.get('dimension')));
+     if(!Number.isFinite(size)||size<=0)throw Error('La dimensión debe ser un número mayor que cero.');
+     const a=points[0], old=editing?.points;
+     const sx=type==='SQUARE'&&old&&old[1].x<old[0].x?-1:1,sy=old&&old[1].y<old[0].y?-1:1;
+     points.push({x:a.x+sx*size/(type==='SPHERE'?2:1),y:a.y+(type==='SQUARE'?sy*size:0),z:a.z});
+    }
+    validateDraftGeometry(type,points);
+    if(editing){
+     const before=editing.points;
+     edit(()=>{editing.points=points;},()=>{editing.points=before;});
+     showProperties();
+    }else commit(type,points);
+    dialog.close();
+   }catch(cause){error.textContent=String(cause instanceof Error?cause.message:cause);}
+  };
+  dialog.showModal();
+ }
+ byId('draw-coordinates').onclick=()=>{
+  if(mode==='select') start('LINE');
+  if(mode!=='select') openCoordinates(mode);
  };
- dialog.querySelector('form')!.onsubmit=e=>{
-  e.preventDefault();const form=new FormData(dialog.querySelector('form')!);
-  const points=Array.from({length:mode==='POINT'?1:2},(_,i)=>({x:inputToSource(Number(form.get('x'+i))),y:inputToSource(Number(form.get('y'+i))),z:inputToSource(Number(form.get('z'+i)))}));
-  if(points.length===2&&points.every(p=>p.x===points[0].x&&p.y===points[0].y&&p.z===points[0].z)){byId('draft-error').textContent='Los extremos deben ser distintos.';return;}
-  commit(points);dialog.close();
- };
+ for(const button of document.querySelectorAll<HTMLButtonElement>('[data-draft-shape]'))button.onclick=()=>start(button.dataset.draftShape as DraftType);
+ function finishPolygon(){
+  try{commit('POLYGON',polygon);byId<HTMLDetailsElement>('draw-menu').open=false;}
+  catch(cause){command().textContent=String(cause instanceof Error?cause.message:cause);}
+  queue();
+ }
+ finishButton.onclick=finishPolygon;
  byId('draft-cancel').onclick=()=>dialog.close();
  window.addEventListener('mx:unitschange',()=>{const f=active();if(f&&measurementSource().sourceId==='drawing:'+f.id&&!f.units)f.units=measurementUnitCode();byId<HTMLInputElement>('draft-elevation').value=String(planeSource*(measurementFactor()??1));showProperties();hint();queue();});
  function download(files:DxfSource[],name:string) {
@@ -373,7 +462,7 @@ export function installDrafting(adapter:Adapter) {
  for(const id of ['draw-export','dxf-selection','dxf-visible','dxf-frame'])byId(id).onclick=()=>exportScope(id);
  function select(items:DraftEntity[],modify:boolean,remove:boolean) {
   if(!modify&&!remove){selected.clear();cadSelection.clear();}
-  for(const entity of items)if(remove||modify&&selected.has(entity))selected.delete(entity);else selected.add(entity);
+  for(const entity of new Set(items))if(remove||modify&&selected.has(entity))selected.delete(entity);else selected.add(entity);
   showProperties();queue();
  }
  const isSelect=()=>byId('tool-select').getAttribute('aria-pressed')==='true';
@@ -421,19 +510,27 @@ export function installDrafting(adapter:Adapter) {
   e.preventDefault();e.stopImmediatePropagation();if(drag)return;
   const hit=capture(p);
   if(!hit){command().textContent='No se encontró una captura. Acerca el cursor a la geometría o usa coordenadas.';return;}
-  if(mode==='POINT')commit([hit.point]);
-  else if(!pending)pending=hit.point;
-  else if(pending.x!==hit.point.x||pending.y!==hit.point.y||pending.z!==hit.point.z)commit([pending,hit.point]);
+  try {
+   if(mode==='POINT') commit('POINT',[hit.point]);
+   else if(mode==='POLYGON'){
+    const first=polygon[0]&&adapter.project(polygon[0]);
+    if(polygon.length>=3&&first&&Math.hypot(first.x-p.x,first.y-p.y)<8) finishPolygon();
+    else if(polygon.length<1000&&!polygon.some(v=>v.x===hit.point.x&&v.y===hit.point.y))polygon.push(hit.point);
+   }else if(!pending)pending=hit.point;
+   else commit(mode,[pending,hit.point]);
+  }catch(cause){command().textContent=String(cause instanceof Error?cause.message:cause);}
+
   queue();
  },true);
  viewport.addEventListener('pointermove',e=>{cursor=location(e);queue();});
  viewport.addEventListener('pointerleave',()=>{cursor=undefined;down=undefined;queue();});
  viewport.addEventListener('pointercancel',()=>{down=undefined;queue();});
  function stop() {
-  mode='select';pending=undefined;cursor=undefined;down=undefined;dirty=true;
+  mode='select';pending=undefined;polygon=[];cursor=undefined;down=undefined;dirty=true;hint();
   viewport.classList.remove('drafting-mode');queue();
  }
  window.addEventListener('keydown',e=>{
+  if(e.key==='Enter'&&mode==='POLYGON'&&polygon.length>=3&&!document.querySelector('dialog[open]')&&!(e.target instanceof HTMLElement&&e.target.closest('input,textarea,button,summary,select'))){e.preventDefault();finishPolygon();}
   if(e.key==='Escape'&&!dialog.open&&!exportDialog.open){stop();selected.clear();cadSelection.clear();showProperties();}
  });
  viewport.addEventListener('mx:cadmode',stop);

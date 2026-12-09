@@ -111,9 +111,13 @@ copias de los archivos importados, referencias y ajustes, además de los archivo
 de dibujo nuevos. El límite de archivos originales sigue siendo 128 MiB. También
 se admite un proyecto que contenga únicamente dibujos nuevos.
 
-En **Dibujar**, Punto y Línea permiten marcar posiciones en Model o en una vista
-espacial. **Ingresar coordenadas** acepta Este=X, Norte=Y y Elevación=Z en las
-unidades del dibujo, sin transformación geográfica automática. Sin snap se usa
+En **Dibujar** puedes crear puntos, líneas, polígonos, rectángulos, cuadrados,
+circunferencias y esferas alámbricas. Marca los puntos con el mouse o usa
+**Ingresar coordenadas…** para escribir o pegar filas X/Y/Z. El formulario
+pide el lado, el radio o el diámetro según la figura. Cierra un polígono con
+**Enter** o **Cerrar polígono**. Selecciona una figura y usa **Editar coordenadas
+y medidas…** para cambiarla. Las coordenadas se interpretan en las unidades
+de visualización y se guardan en las unidades originales del dibujo. Sin snap se usa
 el plano XY a la elevación indicada. En 3D, Cara requiere una intersección real;
 Puntos y Línea capturan vértices y aristas de la cara triangular bajo el cursor,
 dentro de una tolerancia de pantalla. No se inventa una posición cuando falta

@@ -344,3 +344,7 @@ h1,h2,h3,h4,h5,h6,small,select,textarea{font-size:var(--ui-text)}
   .brand p,.brand small{overflow-wrap:anywhere}
   .statusbar{gap:4px 10px}
 }
+
+#draw-menu > div { max-height: min(70dvh, 480px); overflow: auto; }
+#draft-coordinate-fields > label { flex-basis: 100%; }
+#draft-coordinate-fields textarea { display:block; width:100%; margin:6px 0; resize:vertical; }

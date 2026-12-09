@@ -63,3 +63,69 @@ test('DXF selection excludes other entities and visible scope excludes hidden dr
   assert.equal(visible.entities[1].lineweight,35);
  }finally{await browser?.close();await app?.close();}
 });
+
+test('figures support pasted coordinates, editable dimensions, mouse vertices and DXF export', {timeout:90000}, async () => {
+ const browser = process.env.MX_BLOCK_BROWSER ? await chromium.launch({
+  executablePath:process.env.MX_BLOCK_BROWSER,args:['--no-sandbox','--enable-unsafe-swiftshader']
+ }) : undefined;
+ const app = browser ? undefined : await electron.launch({args:['.','--enable-unsafe-swiftshader'],env:{...process.env,MX_CAD_TEST:'1'}});
+ try {
+  const page = browser ? await browser.newPage({viewport:{width:1500,height:950}}) : await app.firstWindow();
+  if(browser) await page.goto(process.env.MX_DWG_URL ?? 'http://127.0.0.1:4173/');
+  const choose = async type => {
+   await page.locator('#draw-menu').hover();
+   await page.locator(`[data-draft-shape="${type}"]`).click();
+  };
+  const openCoordinates = async () => {
+   await page.locator('#draw-menu').hover();
+   await page.locator('#draw-coordinates').click();
+  };
+  const dialog = page.locator('#draft-coordinates');
+  const submit = () => dialog.locator('[type=submit]').click();
+  const properties = page.locator('#draft-properties');
+  await choose('POLYGON');
+  await openCoordinates();
+  await dialog.locator('textarea').fill('1,5\t2\t3\n7\t2\t3\n4\t8\t3');
+  await submit();
+  await expect(properties.getByRole('heading')).toHaveText('Polígono');
+  await choose('CIRCLE');
+  await openCoordinates();
+  await dialog.locator('textarea').fill('3;4;5');
+  await dialog.getByRole('button',{name:'Aplicar coordenadas pegadas'}).click();
+  await dialog.locator('[name=dimension]').fill('10');
+  await submit();
+  await properties.getByRole('button',{name:'Editar coordenadas y medidas…'}).click();
+  await expect(dialog.locator('[name=dimension]')).toHaveValue('10');
+  await dialog.locator('[name=dimension]').fill('12');
+  await submit();
+  await expect(properties).toContainText('Radio: 12');
+  await choose('SPHERE');
+  await openCoordinates();
+  await dialog.locator('textarea').fill('30 40 50');
+  await dialog.getByRole('button',{name:'Aplicar coordenadas pegadas'}).click();
+  await dialog.locator('[name=dimension]').fill('20');
+  await submit();
+  await expect(properties).toContainText('Diámetro: 20');
+  await choose('POLYGON');
+  const view = await page.locator('#viewport').boundingBox();
+  for (const [x,y] of [[.35,.35],[.6,.35],[.5,.65]]) await page.mouse.click(view.x+view.width*x,view.y+view.height*y);
+  await page.keyboard.press('Enter');
+  await expect(page.locator('#drawing-files')).toContainText('(4)');
+  const raw=await downloadText(app,page,'#save-project-top','figuras.mxproject');
+  const project=JSON.parse(raw);
+  const [polygon,circle,sphere,mousePolygon]=project.ui.drawings[0].entities;
+  assert.equal(polygon.points[0].x,1.5);
+  assert.deepEqual(circle.points,[{x:3,y:4,z:5},{x:15,y:4,z:5}]);
+  assert.deepEqual(sphere.points,[{x:30,y:40,z:50},{x:40,y:40,z:50}]);
+  assert.equal(mousePolygon.points.length,3);
+  await page.reload();
+  await page.locator('#project-input').setInputFiles({name:'figuras.mxproject',mimeType:'application/json',buffer:Buffer.from(raw)});
+  await expect(page.locator('#drawing-files')).toContainText('(4)');
+  await page.locator('#drawing-files button').first().click();
+  const dxf=await downloadText(app,page,'#draft-file-download','figuras.dxf');
+  assert.match(dxf,/0\nCIRCLE\n[\s\S]*?40\n12\n/);
+ } finally {
+  await browser?.close();
+  await app?.close();
+ }
+});
