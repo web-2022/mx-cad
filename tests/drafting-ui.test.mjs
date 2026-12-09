@@ -251,6 +251,7 @@ test('orbiting fits the complete drawing when flat outlines extend far beyond a 
   await expect(page.locator('#notice.error')).toBeHidden();
   const outlines=page.locator('.draft-overlay:not(.draft-aids) polyline');
   const allInView=()=>outlines.evaluateAll(nodes=>nodes.length===2&&nodes.every(node=>{
+   if(!node.ownerSVGElement)return false;
    const box=node.getBBox(),svg=node.ownerSVGElement.viewBox.baseVal;
    return box.x>=0&&box.y>=0&&box.x+box.width<=svg.width&&box.y+box.height<=svg.height;
   }));
@@ -265,6 +266,53 @@ test('orbiting fits the complete drawing when flat outlines extend far beyond a 
   await expect.poll(allInView).toBe(true);
   await page.locator('#nav-side').click();
   await expect.poll(allInView).toBe(true);
+ }finally{
+  await browser?.close();
+  await app?.close();
+ }
+});
+
+test('coordinate form chooses the figure and captures the circle center from the canvas', {timeout:90000}, async () => {
+ const browser=process.env.MX_BLOCK_BROWSER?await chromium.launch({
+  executablePath:process.env.MX_BLOCK_BROWSER,args:['--no-sandbox','--enable-unsafe-swiftshader']
+ }):undefined;
+ const app=browser?undefined:await electron.launch({args:['.','--enable-unsafe-swiftshader'],env:{...process.env,MX_CAD_TEST:'1'}});
+ try {
+  const page=browser?await browser.newPage({viewport:{width:1500,height:950}}):await app.firstWindow();
+  if(browser)await page.goto(process.env.MX_DWG_URL??'http://127.0.0.1:4173/');
+  const dialog=page.locator('#draft-coordinates');
+  const open=async()=>{
+   await page.locator('#draw-menu').hover();
+   await page.locator('#draw-coordinates').click();
+  };
+  await open();
+  const figure=dialog.getByLabel('Figura');
+  await expect(figure.locator('option')).toHaveCount(10);
+  await figure.selectOption('POINT');
+  for(const [axis,value] of Object.entries({x:4,y:6,z:8}))await dialog.locator(`[name=${axis}0]`).fill(String(value));
+  await dialog.locator('[type=submit]').click();
+  const point=await page.locator('.draft-overlay:not(.draft-aids) circle').boundingBox();
+  await open();
+  await figure.selectOption('CIRCLE');
+  await dialog.getByLabel('Trazar circunferencia por').selectOption('diameter');
+  await dialog.getByLabel('Diámetro',{exact:true}).fill('20');
+  const pick=dialog.getByRole('button',{name:'Marcar centro en el dibujo'});
+  await pick.click();
+  await expect(dialog).toBeHidden();
+  await page.keyboard.press('Escape');
+  await expect(dialog.getByLabel('Diámetro',{exact:true})).toHaveValue('20');
+  await pick.click();
+  await page.mouse.click(point.x+point.width/2+3,point.y+point.height/2+2);
+  await expect(dialog.locator('[name=x0]')).toHaveValue('4');
+  await expect(dialog.locator('[name=y0]')).toHaveValue('6');
+  await expect(dialog.locator('[name=z0]')).toHaveValue('8');
+  await dialog.locator('[type=submit]').click();
+  await expect(page.locator('#draft-properties')).toContainText('Radio: 10');
+  await open();
+  await dialog.getByLabel('Trazar circunferencia por').selectOption('edge');
+  for(const [name,value] of Object.entries({x0:10,y0:20,z0:5,x1:13,y1:24,z1:5}))await dialog.locator(`[name=${name}]`).fill(String(value));
+  await dialog.locator('[type=submit]').click();
+  await expect(page.locator('#draft-properties')).toContainText('Radio: 5');
  }finally{
   await browser?.close();
   await app?.close();

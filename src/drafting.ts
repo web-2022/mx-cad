@@ -113,13 +113,14 @@ export function installDrafting(adapter:Adapter) {
  }
  const history=document.createElement('div');history.className='draft-history';history.innerHTML='<button class="dock-button" id="draft-undo" title="Deshacer dibujo">Deshacer</button><button class="dock-button" id="draft-redo" title="Rehacer dibujo">Rehacer</button>';snapMenu.after(history);
  const dialog=document.createElement('dialog');dialog.id='draft-coordinates';
- dialog.innerHTML='<form><h2>Crear por coordenadas del dibujo</h2><p>Este = X · Norte = Y · Elevación = Z</p><div id="draft-coordinate-fields"></div><p id="draft-error" role="alert"></p><button type="submit">Crear</button><button type="button" id="draft-cancel">Cancelar</button></form>';
+ dialog.innerHTML='<form><h2>Crear por coordenadas del dibujo</h2><p>Este = X · Norte = Y · Elevación = Z</p><label id="draft-figure-label">Figura <select id="draft-figure"></select></label><label id="draft-circle-method-label" hidden>Trazar circunferencia por <select id="draft-circle-method"><option value="radius">Centro y radio</option><option value="diameter">Centro y diámetro</option><option value="edge">Centro y punto del borde</option></select></label><div id="draft-coordinate-fields"></div><p id="draft-error" role="alert"></p><button type="submit">Crear</button><button type="button" id="draft-cancel">Cancelar</button></form>';
  const exportDialog=document.createElement('dialog');exportDialog.className='save-dialog';
  exportDialog.innerHTML='<form method="dialog"><h2></h2><p></p><ul></ul><button value="cancel">Cancelar</button><button value="export">Descargar DXF</button></form>';
  document.body.append(dialog,exportDialog);
  let mode:'select'|DraftType='select',pending:DraftPoint|undefined,cursor:ScreenPoint|undefined;
  let polygon:DraftPoint[]=[];
  const finishButton=byId<HTMLButtonElement>('draft-finish-polygon');
+ let originPick:((point?:DraftPoint)=>void)|undefined;
  let down:{point:ScreenPoint; id:number; modify:boolean; remove:boolean}|undefined;
  let frame=0,dirty=true,lastProjection='',projected:Projected[]=[];
  const cells=new Map<string,Projected[]>(),wide:Projected[]=[];
@@ -132,6 +133,7 @@ export function installDrafting(adapter:Adapter) {
  const command=()=>byId('cad-command');
  const hint=()=>{
   finishButton.hidden=mode!=='POLYGON'||polygon.length<3;
+  if(originPick){command().textContent='Haz clic en el dibujo para indicar el punto · Esc regresa al formulario';return;}
   if(mode==='select')return;
   const step=mode==='POLYGON' ? `Vértice ${polygon.length+1} · Clic derecho o Enter para cerrar`
    : mode==='POINT' ? 'Marca el punto'
@@ -357,7 +359,7 @@ export function installDrafting(adapter:Adapter) {
  function draw() {
   const bounds=updateProjection();overlay.replaceChildren();
   if(!adapter.enabled())return;
-  if(mode==='select'){
+  if(mode==='select'&&!originPick){
    for (const item of projected) {
     if (!selected.has(item.entity)) continue;
     if(item.ellipse)drawEllipse(overlay,item.ellipse,bounds,'none',selectionColor);
@@ -382,8 +384,8 @@ export function installDrafting(adapter:Adapter) {
   if(!q)return;
   const sphere=mode==='SPHERE'&&pending?sphereProjection([pending,hit.point]):undefined;
   if(sphere)drawEllipse(overlay,sphere,bounds,sphereGradient(overlay,defaults.color,'draft-sphere-preview'));
-  const preview=sphere ? [] : mode==='POLYGON' ? [[...polygon,hit.point]]
-   : pending && mode!=='POINT' ? draftPaths(mode,mouseDimensions(mode,pending,hit.point)) : [[hit.point]];
+  const preview=originPick ? [[hit.point]] : sphere ? [] : mode==='POLYGON' ? [[...polygon,hit.point]]
+   : pending && mode!=='POINT' && mode!=='select' ? draftPaths(mode,mouseDimensions(mode,pending,hit.point)) : [[hit.point]];
   for (const path of preview) {
    const screen=path.map(adapter.project);
    if(screen.every(p=>p!==undefined))drawShape(overlay,screen,bounds,defaults.color,6);
@@ -436,17 +438,65 @@ export function installDrafting(adapter:Adapter) {
    return {x,y,z:z??(elevation()*(measurementFactor()??1))};
   });
  }
- function openCoordinates(type:DraftType, editing?:DraftEntity) {
+ type CircleMethod='radius'|'diameter'|'edge';
+ const figureSelect=byId<HTMLSelectElement>('draft-figure');
+ for(const [type,label] of Object.entries(draftLabels))figureSelect.add(new Option(label,type));
+ function openCoordinates(type:DraftType, editing?:DraftEntity, method:CircleMethod='radius', previous?:FormData) {
   if (!adapter.enabled() || viewport.dataset.projectLocked==='true') return;
-  const factor=measurementFactor();
-  if(factor===undefined){byId('notice').textContent='Asigna las unidades en General antes de introducir coordenadas convertidas.';byId('notice').hidden=false;return;}
+  const unitFactor=measurementFactor();
+  if(unitFactor===undefined){byId('notice').textContent='Asigna las unidades en General antes de introducir coordenadas convertidas.';byId('notice').hidden=false;return;}
+  const factor=unitFactor;
   byId<HTMLDetailsElement>('draw-menu').open=false;
   const form=dialog.querySelector('form')!,fields=byId('draft-coordinate-fields'),error=byId('draft-error');
   form.querySelector('h2')!.textContent=(editing?'Editar ':'Crear ')+draftLabels[type].toLowerCase();
   form.querySelector('p')!.textContent='Este = X · Norte = Y · Elevación = Z · '+displayUnit();
   form.querySelector<HTMLButtonElement>('button[type=submit]')!.textContent=editing?'Aplicar cambios':'Crear';
+  figureSelect.value=type;
+  byId('draft-figure-label').hidden=!!editing;
+  figureSelect.onchange=()=>{
+   const next=figureSelect.value as DraftType;
+   start(next);
+   if(mode===next)openCoordinates(next);
+  };
+  const circleMethod=byId<HTMLSelectElement>('draft-circle-method');
+  byId('draft-circle-method-label').hidden=type!=='CIRCLE';
+  circleMethod.value=method;
+  circleMethod.onchange=()=>{
+   const next=circleMethod.value as CircleMethod,values=new FormData(form);
+   const size=values.get('dimension');
+   if(typeof size==='string'&&size&&method!=='edge'&&next!=='edge')
+    values.set('dimension',String(Number(size)*(next==='diameter'?2:.5)));
+   openCoordinates(type,editing,next,values);
+  };
   fields.replaceChildren();
-  const dimension=dimensionLabel[type],count=type==='POINT'||dimension?1:2;
+  const circle=type==='CIRCLE';
+  const dimension=circle ? (method==='edge'?undefined:method==='diameter'?'Diámetro':'Radio') : dimensionLabel[type];
+  const count=type==='POINT'||dimension?1:2;
+  function beginOriginPick(apply:(point:DraftPoint)=>void) {
+   const drafting=viewport.classList.contains('drafting-mode');
+   activateDefaultPoint();
+   originPick=point=>{
+    originPick=undefined;
+    if(!drafting) {
+     viewport.classList.remove('drafting-mode');
+     clearAutomaticPoint();
+    }
+    cursor=undefined;
+    if(point)apply({x:point.x*factor,y:point.y*factor,z:point.z*factor});
+    error.textContent='';
+    if(!dialog.open)dialog.showModal();
+    hint();queue();
+   };
+   viewport.classList.add('drafting-mode');
+   dialog.close();
+   hint();queue();
+  }
+  function originButton(label:string,apply:(point:DraftPoint)=>void) {
+   const button=document.createElement('button');
+   button.type='button';button.textContent=label;
+   button.onclick=()=>beginOriginPick(apply);
+   return button;
+  }
   const numberField=(group:HTMLElement,label:string,name:string,value:string)=>{
    const l=document.createElement('label'),input=document.createElement('input');
    l.textContent=label;input.type='number';input.step='any';input.required=true;input.name=name;input.value=value;
@@ -457,18 +507,28 @@ export function installDrafting(adapter:Adapter) {
   paste.rows=type==='POLYGON'?6:3;paste.placeholder='350000 8400000 4500';pasteLabel.append(paste);
   if(type==='POLYGON'){
    paste.value=(editing?.points??polygon).map(p=>[p.x,p.y,p.z].map(v=>v*factor).join(' ')).join('\n');
-   fields.append(pasteLabel);
+   fields.append(pasteLabel,originButton('Marcar primer vértice en el dibujo',p=>{
+    const rows=paste.value.trim()?paste.value.trim().split(/\r?\n/):[];
+    rows[0]=[p.x,p.y,p.z].join(' ');
+    paste.value=rows.join('\n');
+   }));
   } else {
    for(let i=0;i<count;i++){
     const group=document.createElement('fieldset'),legend=document.createElement('legend');
-    legend.textContent=type==='POINT'?'Punto':isRoundSolid(type)?'Centro de la base':type==='CIRCLE'||type==='SPHERE'?'Centro':i?'Final o esquina opuesta':'Inicio o esquina';
+    legend.textContent=type==='POINT'?'Punto':isRoundSolid(type)?'Centro de la base':circle&&i?'Punto del borde':type==='CIRCLE'||type==='SPHERE'?'Centro':i?'Final o esquina opuesta':'Inicio o esquina';
     group.append(legend);
     const p=editing?.points[i]??(!i?pending:undefined);
-    for (const [axis,label] of [['x','Este (X)'],['y','Norte (Y)'],['z','Elevación (Z)']] as const)
-     numberField(group,label,axis+i,p?String(p[axis]*factor):axis==='z'?String(elevation()*factor):'');
+    for (const [axis,label] of [['x','Este (X)'],['y','Norte (Y)'],['z','Elevación (Z)']] as const) {
+     const name=axis+i,value=previous?.get(name);
+     numberField(group,label,name,typeof value==='string'?value:p?String(p[axis]*factor):axis==='z'?String(elevation()*factor):'');
+    }
+    if(!i)group.append(originButton(circle||type==='SPHERE'||isRoundSolid(type)?'Marcar centro en el dibujo':type==='POINT'?'Marcar punto en el dibujo':'Marcar origen en el dibujo',point=>{
+     for(const [axis,value] of Object.entries(point))(form.elements.namedItem(axis+'0') as HTMLInputElement).value=String(value);
+    }));
     fields.append(group);
    }
-   if(dimension)numberField(fields,dimension,'dimension',editing?String(draftSize(type,editing.points)*factor):'');
+   const priorDimension=previous?.get('dimension');
+   if(dimension)numberField(fields,dimension,'dimension',typeof priorDimension==='string'?priorDimension:editing?String(draftSize(type,editing.points)*factor*(circle&&method==='diameter'?2:1)):'');
    if(isRoundSolid(type))numberField(fields,'Altura','height',editing?String((editing.points[1].z-editing.points[0].z)*factor):'');
    const apply=document.createElement('button');apply.type='button';apply.textContent='Aplicar coordenadas pegadas';
    apply.onclick=()=>{
@@ -489,7 +549,7 @@ export function installDrafting(adapter:Adapter) {
     const displayPoints=type==='POLYGON'?parseCoordinates(paste.value):Array.from({length:count},(_,i)=>({x:Number(values.get('x'+i)),y:Number(values.get('y'+i)),z:Number(values.get('z'+i))}));
     const points=displayPoints.map(p=>({x:inputToSource(p.x),y:inputToSource(p.y),z:inputToSource(p.z)}));
     if(dimension){
-     const size=inputToSource(Number(values.get('dimension')));
+     const size=inputToSource(Number(values.get('dimension')))/(circle&&method==='diameter'?2:1);
      if(!Number.isFinite(size)||size<=0)throw Error('La dimensión debe ser un número mayor que cero.');
      const a=points[0], old=editing?.points;
      const square=type==='SQUARE'||type==='CUBE';
@@ -506,7 +566,7 @@ export function installDrafting(adapter:Adapter) {
     dialog.close();
    }catch(cause){error.textContent=String(cause instanceof Error?cause.message:cause);}
   };
-  dialog.showModal();
+  if(!dialog.open)dialog.showModal();
  }
  byId('draw-coordinates').onclick=()=>{
   if(mode==='select') start('LINE');
@@ -581,14 +641,23 @@ export function installDrafting(adapter:Adapter) {
  const location=(e:PointerEvent)=>({x:e.clientX,y:e.clientY});
  viewport.parentElement!.addEventListener('pointerdown',e=>{
   if(!viewport.contains(e.target as Node)||!adapter.enabled()||e.button!==0||viewport.dataset.projectLocked==='true'||(!(e.target instanceof HTMLCanvasElement)&&!geometry.contains(e.target as Node)))return;
-  if(mode==='select'&&!isSelect())return;
+  if(!originPick&&mode==='select'&&!isSelect())return;
   down={point:location(e),id:e.pointerId,modify:e.shiftKey||e.ctrlKey||e.metaKey,remove:e.altKey};
-  if(mode!=='select'||geometry.contains(e.target as Node)||viewport.dataset.view3d!=='true'){e.preventDefault();e.stopImmediatePropagation();}
+  if(originPick||mode!=='select'||geometry.contains(e.target as Node)||viewport.dataset.view3d!=='true'){e.preventDefault();e.stopImmediatePropagation();}
  },true);
  viewport.addEventListener('pointerup',e=>{
   if(!down||e.pointerId!==down.id)return;
   const press=down;down=undefined;const p=location(e),drag=Math.hypot(p.x-press.point.x,p.y-press.point.y)>4;
   updateProjection();
+  if(originPick){
+   e.preventDefault();e.stopImmediatePropagation();
+   if(!drag){
+    const hit=capture(p);
+    if(hit)originPick(hit.point);
+    else command().textContent='No se encontró un punto en esa posición. Prueba otro lugar o pulsa Esc.';
+   }
+   return;
+  }
   if(mode==='select'){
    const rect=rectangle(p,press.point);
    const solidId=drag?undefined:adapter.pickSolid(p);
@@ -639,10 +708,16 @@ export function installDrafting(adapter:Adapter) {
  viewport.addEventListener('pointerleave',()=>{cursor=undefined;down=undefined;queue();});
  viewport.addEventListener('pointercancel',()=>{down=undefined;queue();});
  function stop() {
+  originPick=undefined;
   clearAutomaticPoint();
   mode='select';pending=undefined;polygon=[];cursor=undefined;down=undefined;dirty=true;hint();
   viewport.classList.remove('drafting-mode');queue();
  }
+ window.addEventListener('keydown',event=>{
+  if(!originPick||event.key!=='Escape')return;
+  event.preventDefault();event.stopImmediatePropagation();
+  originPick();
+ },true);
  window.addEventListener('keydown',e=>{
   if(e.key==='Delete'&&!e.repeat&&!e.ctrlKey&&!e.metaKey&&!e.altKey&&!e.shiftKey
     &&adapter.enabled()&&viewport.dataset.projectLocked!=='true'&&!document.querySelector('dialog[open]')

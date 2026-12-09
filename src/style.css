@@ -430,3 +430,5 @@ h1,h2,h3,h4,h5,h6,small,select,textarea{font-size:var(--ui-text)}
   .cad-dock :is(.nav-tools,.draft-snap-menu,.draft-history){flex-direction:column}
   .shell.compact-files .sidebar,.shell.compact-properties .properties{bottom:0}
 }
+#draft-figure-label,#draft-circle-method-label{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin:8px 0}
+#draft-figure,#draft-circle-method{max-width:100%}

@@ -115,8 +115,10 @@ En **Dibujar** puedes crear puntos, líneas, polígonos, rectángulos, cuadrados
 circunferencias y figuras 3D sombreadas (esfera, cubo, cilindro y cono).
 En DXF, estas figuras 3D se exportan como contornos alámbricos. Marca los puntos
 con el mouse o usa
-**Ingresar coordenadas…** para escribir o pegar filas X/Y/Z. El formulario
-pide el lado, el radio, el diámetro o la altura según la figura. Cierra un polígono con
+**Ingresar coordenadas…** para elegir la figura y escribir o pegar filas X/Y/Z.
+Puedes marcar su origen o centro en el visor sin perder los valores escritos.
+La circunferencia admite centro y radio, centro y diámetro, o centro y punto
+del borde. El formulario pide las dimensiones de cada figura. Cierra un polígono con
 **clic derecho**, **Enter** o **Cerrar polígono**. Selecciona una figura y usa **Editar coordenadas
 y medidas…** para cambiarla. Las coordenadas se interpretan en las unidades
 de visualización y se guardan en las unidades originales del dibujo. Al iniciar
