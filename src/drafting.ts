@@ -8,13 +8,15 @@ type SnapMode = 'point' | 'line' | 'face';
 type Adapter = {
  capture(x:number,y:number,mode:string,z:number):DraftPoint|undefined;
  project(point:DraftPoint):ScreenPoint|undefined;
+ sphereOnCanvas():boolean;
  enabled():boolean;
  otherFiles():string[];
  cadSources(scope:string,selected:ReadonlySet<CadEntity>,inFrame:(points:ScreenPoint[])=>boolean):{sources:DxfSource[];warnings:string[]};
  selectCad(point:ScreenPoint,additive?:boolean):void;
  cadShapes():{entity:CadEntity;points:DraftPoint[];closed:boolean}[];
 };
-type Projected = {file:DraftFile; entity:DraftEntity; points:ScreenPoint[]; world:DraftPoint[]; node:SVGElement};
+type Ellipse = {center:ScreenPoint; rx:number; ry:number};
+type Projected = {file:DraftFile; entity:DraftEntity; points:ScreenPoint[]; world:DraftPoint[]; node:SVGElement; ellipse?:Ellipse};
 type Rect = {left:number; top:number; right:number; bottom:number};
 const snapLabels = {point:'Puntos y vértices', line:'Líneas y aristas', face:'Caras'};
 const ns = 'http://www.w3.org/2000/svg';
@@ -39,6 +41,15 @@ function crosses(points:ScreenPoint[],r:Rect):boolean {
   if(t>=0&&t<=1&&inside({x:a.x+dx*t,y},r))return true;
  }
  return false;
+}
+
+function intersectsDraft(item:Projected, rect:Rect) {
+ const ellipse=item.ellipse;
+ if (!ellipse) return crosses(item.points,rect);
+ const {center,rx,ry}=ellipse;
+ const x=Math.max(rect.left,Math.min(rect.right,center.x));
+ const y=Math.max(rect.top,Math.min(rect.bottom,center.y));
+ return Math.hypot((center.x-x)/rx,(center.y-y)/ry)<=1;
 }
 
 function polygonIntersects(points:ScreenPoint[],r:Rect) {
@@ -229,22 +240,55 @@ export function installDrafting(adapter:Adapter) {
   return b?element(svg,'line',{x1:a.x-bounds.left,y1:a.y-bounds.top,x2:b.x-bounds.left,y2:b.y-bounds.top,stroke:color,'stroke-width':width}):
    element(svg,'circle',{cx:a.x-bounds.left,cy:a.y-bounds.top,r:size/2,fill:color});
  }
+ function sphereProjection(points:DraftPoint[]):Ellipse|undefined {
+  const c=points[0],center=adapter.project(c),radius=draftSize('SPHERE',points)/2;
+  if(!center)return;
+  const projected=[
+   adapter.project({...c,x:c.x+radius}), adapter.project({...c,y:c.y+radius}), adapter.project({...c,z:c.z+radius})
+  ].filter(p=>p!==undefined);
+  const rx=Math.hypot(...projected.map(p=>p.x-center.x)),ry=Math.hypot(...projected.map(p=>p.y-center.y));
+  if(rx>0&&ry>0)return {center,rx,ry};
+ }
+ function drawEllipse(svg:SVGSVGElement,ellipse:Ellipse,bounds:DOMRect,fill:string,stroke='none'){
+  return element(svg,'ellipse',{cx:ellipse.center.x-bounds.left,cy:ellipse.center.y-bounds.top,
+   rx:ellipse.rx,ry:ellipse.ry,fill,stroke,'stroke-width':3});
+ }
+ function sphereGradient(svg:SVGSVGElement,color:string,id:string){
+  const gradient=document.createElementNS(ns,'radialGradient');
+  gradient.id=id;gradient.setAttribute('cx','33%');gradient.setAttribute('cy','28%');gradient.setAttribute('r','78%');
+  for (const [offset,stopColor] of [
+   ['0%',`color-mix(in srgb, ${color}, white 58%)`],
+   ['48%',color],['100%',`color-mix(in srgb, ${color}, black 57%)`]
+  ]){
+   const stop=document.createElementNS(ns,'stop');
+   stop.setAttribute('offset',offset);stop.setAttribute('stop-color',stopColor);gradient.append(stop);
+  }
+  svg.append(gradient);
+  return `url(#${id})`;
+ }
  function rebuild(bounds:DOMRect) {
   geometry.replaceChildren();projected=[];cells.clear();wide.length=0;
   for(const file of draftStore.files){
    if(!file.visible)continue;
-   for(const entity of file.entities)for(const world of draftPaths(entity.type,entity.points)){
-    const points=world.map(adapter.project);
-    if(!points.every(p=>p!==undefined))continue;
-    const width=Math.max(1,(entity.lineweight??25)*96/2540);
-    const node=drawShape(geometry,points,bounds,entity.color??'#ffbf35',entity.markerSize??8,width);
-    const item={file,entity,points,world,node};projected.push(item);
-    node.style.pointerEvents=mode==='select'?'visiblePainted':'none';
-    const r=points.reduce((box,p)=>({left:Math.min(box.left,p.x),right:Math.max(box.right,p.x),top:Math.min(box.top,p.y),bottom:Math.max(box.bottom,p.y)}), rectangle(points[0],points[0]));
-    const [left,right,top,bottom]=[r.left,r.right,r.top,r.bottom].map(n=>Math.floor(n/64));
-    if((right-left+1)*(bottom-top+1)>32){wide.push(item);continue;}
-    for(let x=left;x<=right;x++)for(let y=top;y<=bottom;y++){
-     const key=x+','+y,bucket=cells.get(key)??[];bucket.push(item);cells.set(key,bucket);
+   for(const entity of file.entities){
+    const ellipse=entity.type==='SPHERE'?sphereProjection(entity.points):undefined;
+    for(const world of ellipse?[[]]:draftPaths(entity.type,entity.points)){
+     const points=ellipse
+      ? [{x:ellipse.center.x-ellipse.rx,y:ellipse.center.y-ellipse.ry},{x:ellipse.center.x+ellipse.rx,y:ellipse.center.y+ellipse.ry}]
+      : world.map(adapter.project);
+     if(!points.every(p=>p!==undefined))continue;
+     const color=entity.color??defaultDrawingColor,width=Math.max(1,(entity.lineweight??25)*96/2540);
+     const node=ellipse
+      ? drawEllipse(geometry,ellipse,bounds,adapter.sphereOnCanvas()?'transparent':sphereGradient(geometry,color,`draft-sphere-${projected.length}`))
+      : drawShape(geometry,points,bounds,entity.color??'#ffbf35',entity.markerSize??8,width);
+     const item={file,entity,points,world,node,ellipse};projected.push(item);
+     node.style.pointerEvents=mode==='select'?'visiblePainted':'none';
+     const r=points.reduce((box,p)=>({left:Math.min(box.left,p.x),right:Math.max(box.right,p.x),top:Math.min(box.top,p.y),bottom:Math.max(box.bottom,p.y)}), rectangle(points[0],points[0]));
+     const [left,right,top,bottom]=[r.left,r.right,r.top,r.bottom].map(n=>Math.floor(n/64));
+     if((right-left+1)*(bottom-top+1)>32){wide.push(item);continue;}
+     for(let x=left;x<=right;x++)for(let y=top;y<=bottom;y++){
+      const key=x+','+y,bucket=cells.get(key)??[];bucket.push(item);cells.set(key,bucket);
+     }
     }
    }
   }
@@ -258,7 +302,7 @@ export function installDrafting(adapter:Adapter) {
  }
  function updateProjection() {
   const bounds=viewport.getBoundingClientRect();
-  const signature=JSON.stringify([adapter.enabled(),bounds.toJSON(),...[{x:0,y:0,z:0},{x:1,y:0,z:0},{x:0,y:1,z:0},{x:0,y:0,z:1}].map(adapter.project)]);
+  const signature=JSON.stringify([adapter.enabled(),adapter.sphereOnCanvas(),bounds.toJSON(),...[{x:0,y:0,z:0},{x:1,y:0,z:0},{x:0,y:1,z:0},{x:0,y:0,z:1}].map(adapter.project)]);
   if(dirty||signature!==lastProjection){
    dirty=false;lastProjection=signature;
    for(const svg of [geometry,overlay])svg.setAttribute('viewBox',`0 0 ${bounds.width} ${bounds.height}`);
@@ -272,6 +316,7 @@ export function installDrafting(adapter:Adapter) {
    if(!modes.has(kind))continue;
    let point:DraftPoint|undefined,dist=12;
    if(kind!=='face')for(const item of near(p,dist)){
+    if(item.ellipse)continue;
     if(kind==='point'){
      item.points.forEach((q,i)=>{const d=Math.hypot(q.x-p.x,q.y-p.y);if(d<dist){dist=d;point=item.world[i];}});
     }else for(let i=1;i<item.points.length;i++){
@@ -292,7 +337,8 @@ export function installDrafting(adapter:Adapter) {
   if(mode==='select'){
    for (const item of projected) {
     if (!selected.has(item.entity)) continue;
-    drawShape(overlay,item.points,bounds,selectionColor,(item.entity.markerSize??8)+3);
+    if(item.ellipse)drawEllipse(overlay,item.ellipse,bounds,'none',selectionColor);
+    else drawShape(overlay,item.points,bounds,selectionColor,(item.entity.markerSize??8)+3);
    }
    for(const shape of [...cadSelection.values()].flat()){
     const points=shape.points.map(adapter.project);
@@ -311,7 +357,9 @@ export function installDrafting(adapter:Adapter) {
   if(!hit)return;
   const q=adapter.project(hit.point);
   if(!q)return;
-  const preview=mode==='POLYGON' ? [[...polygon,hit.point]]
+  const sphere=mode==='SPHERE'&&pending?sphereProjection([pending,hit.point]):undefined;
+  if(sphere)drawEllipse(overlay,sphere,bounds,sphereGradient(overlay,defaults.color,'draft-sphere-preview'));
+  const preview=sphere ? [] : mode==='POLYGON' ? [[...polygon,hit.point]]
    : pending && mode!=='POINT' ? draftPaths(mode,[pending,hit.point]) : [[hit.point]];
   for (const path of preview) {
    const screen=path.map(adapter.project);
@@ -454,7 +502,7 @@ export function installDrafting(adapter:Adapter) {
  }
  function exportScope(id:string) {
   const bounds=updateProjection(),source=id==='draw-export'?(active()?[active()!]:[]):draftStore.files;
-  const frameEntities=new Set(projected.filter(p=>crosses(p.points,bounds)).map(p=>p.entity));
+  const frameEntities=new Set(projected.filter(p=>intersectsDraft(p,bounds)).map(p=>p.entity));
   const files=source.map(f=>({...f,entities:f.entities.filter(e=>{
    if(id==='draw-export')return true;
    if(id==='dxf-selection')return selected.has(e);
@@ -494,8 +542,8 @@ export function installDrafting(adapter:Adapter) {
   updateProjection();
   if(mode==='select'){
    const rect=rectangle(p,press.point);
-   const items=drag?projected.filter(item=>p.x>=press.point.x?item.points.every(v=>inside(v,rect)):crosses(item.points,rect)):
-    [...near(p,8)].reverse().filter(item=>crosses(item.points,{left:p.x-6,right:p.x+6,top:p.y-6,bottom:p.y+6})).slice(0,1);
+   const items=drag?projected.filter(item=>p.x>=press.point.x?item.points.every(v=>inside(v,rect)):intersectsDraft(item,rect)):
+    [...near(p,8)].reverse().filter(item=>intersectsDraft(item,{left:p.x-6,right:p.x+6,top:p.y-6,bottom:p.y+6})).slice(0,1);
    if(items.length||drag||geometry.contains(e.target as Node)){
     e.preventDefault();e.stopImmediatePropagation();select(items.map(i=>i.entity),press.modify,press.remove);
     if(drag){

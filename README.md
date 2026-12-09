@@ -112,7 +112,8 @@ de dibujo nuevos. El límite de archivos originales sigue siendo 128 MiB. Tambi�
 se admite un proyecto que contenga únicamente dibujos nuevos.
 
 En **Dibujar** puedes crear puntos, líneas, polígonos, rectángulos, cuadrados,
-circunferencias y esferas alámbricas. Marca los puntos con el mouse o usa
+circunferencias y esferas sombreadas. En DXF, las esferas se exportan como
+anillos alámbricos. Marca los puntos con el mouse o usa
 **Ingresar coordenadas…** para escribir o pegar filas X/Y/Z. El formulario
 pide el lado, el radio o el diámetro según la figura. Cierra un polígono con
 **clic derecho**, **Enter** o **Cerrar polígono**. Selecciona una figura y usa **Editar coordenadas

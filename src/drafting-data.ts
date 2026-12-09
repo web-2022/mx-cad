@@ -72,6 +72,12 @@ export function validateDrafts(input:unknown):DraftFile[]{
  return{id:e.id,type:e.type,points:e.points.map((p:any)=>({x:p.x,y:p.y,z:p.z})),...style};});if(f.units!==undefined&&![0,1,2,4,5,6,7].includes(f.units))throw Error('Unidades de dibujo no válidas.');return{id:f.id,name:f.name,visible:f.visible,entities,...f.units!==undefined?{units:f.units}:{}};});
 }
 export const draftStore = { files: [] as DraftFile[], activeId: undefined as string | undefined };
+export type DraftSphere = {center:DraftPoint; radius:number; color:string};
+export function visibleDraftSpheres(): DraftSphere[] {
+ return draftStore.files.flatMap(file=>file.visible?file.entities.flatMap(entity=>entity.type==='SPHERE'
+  ? [{center:entity.points[0], radius:draftSize('SPHERE',entity.points)/2, color:entity.color??defaultDrawingColor}]
+  : []):[]);
+}
 export const lineweights = [0,5,9,13,15,18,20,25,30,35,40,50,53,60,70,80,90,100,106,120,140,158,200,211];
 
 export type DxfEntity = {

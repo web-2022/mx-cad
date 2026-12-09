@@ -107,6 +107,21 @@ test('figures support pasted coordinates, editable dimensions, mouse vertices an
   await dialog.locator('[name=dimension]').fill('20');
   await submit();
   await expect(properties).toContainText('Diámetro: 20');
+  await expect(page.locator('.draft-overlay:not(.draft-aids) radialGradient stop[offset="48%"]')).toHaveAttribute('stop-color','#007FFF');
+  await page.locator('#nav-iso').click();
+  const gpu=page.locator('#viewer-3d canvas');
+  await expect(gpu).toBeVisible();
+  await expect.poll(()=>gpu.evaluate(canvas=>{
+   const gl=canvas.getContext('webgl2');
+   if(!gl)return 0;
+   const pixels=new Uint8Array(4*canvas.width);
+   gl.readPixels(0,Math.floor(canvas.height/2),canvas.width,1,gl.RGBA,gl.UNSIGNED_BYTE,pixels);
+   const shades=new Set();
+   for(let index=0;index<pixels.length;index+=4)if(pixels[index+2]>pixels[index]+45)shades.add(pixels[index+2]);
+   return shades.size;
+  })).toBeGreaterThan(10);
+  await page.locator('#nav-top').click();
+  await expect(gpu).toBeHidden();
   await choose('POLYGON');
   const view = await page.locator('#viewport').boundingBox();
   for (const [x,y] of [[.35,.35],[.6,.35],[.5,.65]]) await page.mouse.click(view.x+view.width*x,view.y+view.height*y);
