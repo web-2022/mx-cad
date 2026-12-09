@@ -348,3 +348,85 @@ h1,h2,h3,h4,h5,h6,small,select,textarea{font-size:var(--ui-text)}
 #draw-menu > div { max-height: min(70dvh, 480px); overflow: auto; }
 #draft-coordinate-fields > label { flex-basis: 100%; }
 #draft-coordinate-fields textarea { display:block; width:100%; margin:6px 0; resize:vertical; }
+
+/* Keep the canvas central on narrow windows, with panels available on demand. */
+.compact-panel-control,#more-tools{display:none}
+#extra-tools{display:contents}
+@media(max-width:1050px){
+  .compact-panel-control{display:block}
+  #panel-toggle,#expand-left,#expand-right{display:none!important}
+  .shell .body{grid-template-columns:minmax(0,1fr) var(--project-dock)!important;grid-template-rows:minmax(0,1fr)}
+  .shell .workspace{grid-area:1/1}
+  .shell .cad-dock{grid-area:1/2}
+  .shell :is(.sidebar,.properties){
+    display:none!important;position:absolute;inset:0 auto 0 0;
+    z-index:15;width:min(345px,calc(100% - 18px));max-height:100%;
+    background:var(--surface);border:1px solid var(--border);border-radius:10px;overflow:auto;
+    box-shadow:0 8px 25px #24384c28;overscroll-behavior:contain;
+  }
+  .shell.compact-properties .properties{inset:0 0 0 auto}
+  .shell.compact-files:not(.workspace-maximized) .sidebar,
+  .shell.compact-properties:not(.workspace-maximized) .properties{display:block!important}
+  .shell.bim-mode .properties>.section-head{display:flex}
+  .shell .sidebar>.project-tree-panel{height:auto;max-height:100%}
+}
+@media(max-width:780px){
+  .shell{min-height:430px;padding:6px 6px 0;gap:5px}
+  .topbar{min-height:0;padding:7px;gap:6px;position:relative;z-index:20}
+  .brand-logo-wrap{width:76px;height:40px;padding:4px}
+  .brand p,.brand small{display:none}
+  .brand{gap:7px}
+  .header-tools{gap:4px;flex-basis:100%}
+  .header-tools>button,.header-tools>details>summary,#project-trigger{min-height:42px;padding:7px 8px}
+  #more-tools{display:block}
+  #extra-tools{display:none;position:absolute;top:100%;right:0;width:min(285px,calc(100vw - 14px));
+    max-height:64dvh;overflow:auto;padding:8px;z-index:126;
+    background:var(--surface);border:1px solid var(--control-border);border-radius:8px;box-shadow:0 10px 24px #24384c28}
+  #extra-tools.extra-tools-open{display:flex;flex-direction:column;gap:5px}
+  #extra-tools>button{min-height:42px;text-align:left}
+  #extra-tools .tool-divider{display:none}
+  #extra-tools :is(.draw-menu,.general)>div{position:static;width:100%;max-height:none;box-shadow:none;margin-top:4px}
+  .contextbar strong,.contextbar .context-separator,.contextbar .context-dot{display:none}
+  .contextbar,.statusbar{padding:2px 3px}
+  .statusbar>span:last-child{display:none}
+  .shell .body{grid-template-columns:minmax(0,1fr)!important;grid-template-rows:minmax(0,1fr) auto;gap:4px}
+  .shell .cad-dock{grid-area:2/1;flex-direction:row;align-items:stretch;gap:4px;
+    min-width:0;overflow-x:auto;overflow-y:hidden;overscroll-behavior-x:contain}
+  .cad-dock :is(.nav-tools,.draft-snap-menu,.draft-history){display:flex;flex-direction:row;flex-shrink:0;gap:4px}
+  .cad-dock .dock-heading{display:none}
+  .cad-dock .dock-button,.cad-dock .draft-snap-menu .dock-button{
+    width:auto;min-width:70px;min-height:48px;max-width:110px;padding:3px 7px;justify-content:center
+  }
+  .shell.compact-files .sidebar,.shell.compact-properties .properties{bottom:57px}
+  .toolbar{padding:4px 6px}
+  .toolbar .viewer-title{flex:1;max-width:none}
+  .toolbar .tools{gap:3px}
+  .toolbar :is(#minus,#plus,#zoom-label,#fit){display:none}
+  .layout-tabs{min-height:0;padding:3px 5px}
+  .layout-tabs button{padding:3px 8px}
+  .viewer-bottom{padding:3px 5px}
+  #draw-menu>div{width:min(235px,calc(100vw - 20px))}
+  dialog{max-width:calc(100vw - 18px);max-height:calc(100dvh - 18px);overflow:auto}
+}
+@media(max-width:370px){
+  .header-tools>button,.header-tools>details>summary{padding-inline:5px}
+}
+@media(max-height:500px) and (orientation:landscape) and (max-width:1050px){
+  .shell{min-height:0;padding:4px;gap:4px}
+  .topbar{min-height:0;padding:4px;gap:5px}
+  .header-tools{flex-basis:auto}
+  .brand-logo-wrap{width:64px;height:34px}
+  .contextbar,.statusbar{display:none}
+  .shell{grid-template-rows:auto minmax(0,1fr)}
+}
+@media(max-width:370px){
+  .brand-logo-wrap{width:64px}
+  #more-tools{position:absolute;right:7px;top:7px}
+  .brand{max-width:calc(100% - 56px)}
+}
+@media(max-height:500px) and (orientation:landscape) and (max-width:780px){
+  .shell .body{grid-template-columns:minmax(0,1fr) var(--project-dock)!important;grid-template-rows:minmax(0,1fr)}
+  .shell .cad-dock{grid-area:1/2;flex-direction:column;overflow-x:hidden;overflow-y:auto}
+  .cad-dock :is(.nav-tools,.draft-snap-menu,.draft-history){flex-direction:column}
+  .shell.compact-files .sidebar,.shell.compact-properties .properties{bottom:0}
+}

@@ -343,6 +343,49 @@ el('panel-toggle').onclick = () => {
   el('panel-toggle').setAttribute('aria-pressed', String(hidden));
   requestAnimationFrame(() => viewer.resize());
 };
+const compactLayout=matchMedia('(max-width: 1050px)');
+const condensedToolbar=matchMedia('(max-width: 780px)');
+const workspaceShell=document.querySelector<HTMLElement>('.shell')!;
+function compactPanel(panel?: 'files' | 'properties') {
+  for (const name of ['files','properties'] as const) {
+    workspaceShell.classList.toggle('compact-'+name,name===panel);
+    el('compact-'+name).setAttribute('aria-expanded',String(name===panel));
+  }
+}
+for (const [name,collapse] of [['files','collapse-left'],['properties','collapse-right']] as const) {
+  const button=el('compact-'+name);
+  button.onclick=()=>{
+    workspaceShell.classList.remove('workspace-maximized');
+    el('maximize').setAttribute('aria-pressed','false');
+    compactPanel(button.getAttribute('aria-expanded')==='true'?undefined:name);
+  };
+  el(collapse).addEventListener('click',event=>{
+    if(!compactLayout.matches)return;
+    event.stopImmediatePropagation();
+    compactPanel();
+    button.focus();
+  },true);
+}
+compactLayout.addEventListener('change',()=>compactPanel());
+const moreTools=el('more-tools'),extraTools=el('extra-tools');
+function showExtraTools(open:boolean) {
+  moreTools.setAttribute('aria-expanded',String(open));
+  extraTools.classList.toggle('extra-tools-open',open);
+}
+moreTools.onclick=()=>showExtraTools(moreTools.getAttribute('aria-expanded')!=='true');
+condensedToolbar.addEventListener('change',()=>showExtraTools(false));
+document.addEventListener('pointerdown',event=>{
+  if(condensedToolbar.matches && event.target instanceof Node &&
+     !extraTools.contains(event.target) && !moreTools.contains(event.target))showExtraTools(false);
+});
+window.addEventListener('keydown',event=>{
+  if(event.key!=='Escape'||document.querySelector('dialog[open]'))return;
+  if(compactLayout.matches){
+    const openPanel=workspaceShell.classList.contains('compact-files')?'files':workspaceShell.classList.contains('compact-properties')?'properties':undefined;
+    if(openPanel){compactPanel();el('compact-'+openPanel).focus();}
+  }
+  if(condensedToolbar.matches&&moreTools.getAttribute('aria-expanded')==='true'){showExtraTools(false);moreTools.focus();}
+});
 function setBackground(light: boolean) {
   bim?.background(light);
   view3D?.background(light);
@@ -516,6 +559,7 @@ const draftingCadFiles=()=>bim&&'draftCadFiles' in bim
  }))
  : documentModel?[{doc:documentModel,name:currentName,visible:draftVisibleCad}]:[];
 installTerrain(draftingCadFiles,openFiles,()=>!controller&&!projectBusy);
+extraTools.append(el('terrain-open'));
 window.addEventListener('mx:draftchange',()=>{if(is3D)view3D?.setDraftSolids(visibleDraftSolids());});
 viewport.addEventListener('mx:draftsolidcreated',()=>{
   if(bim || selectedSheet)return;
@@ -548,7 +592,7 @@ installDrafting({
  ),
  capture:(x,y,mode,z)=>{const view=bim??(is3D?view3D:undefined);if(view)return view.draftCapture(x,y,mode,z);return tools!.draftCapture(x,y,mode,z);}
 });
-const drawMenu=el('draw-menu') as HTMLDetailsElement;drawMenu.addEventListener('pointerenter',()=>drawMenu.open=true);drawMenu.addEventListener('pointerleave',()=>{if(!drawMenu.contains(document.activeElement))drawMenu.open=false;});
+const drawMenu=el('draw-menu') as HTMLDetailsElement;drawMenu.addEventListener('pointerenter',event=>{if(event.pointerType==='mouse')drawMenu.open=true;});drawMenu.addEventListener('pointerleave',event=>{if(event.pointerType==='mouse'&&!drawMenu.contains(document.activeElement))drawMenu.open=false;});
 
 viewport.addEventListener('mx:draftselect',()=>{tools?.clearSelection();bim?.escape();view3D?.escape();project?.entitySelection();});
 

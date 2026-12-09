@@ -91,8 +91,8 @@ export class ProjectManager {
         menu.addEventListener('pointerenter', event => {
             if (event.pointerType === 'mouse') show(!trigger.disabled);
         });
-        menu.addEventListener('pointerleave', () => {
-            if (!actions.contains(document.activeElement)) show(false);
+        menu.addEventListener('pointerleave', event => {
+            if (event.pointerType === 'mouse' && !actions.contains(document.activeElement)) show(false);
         });
         trigger.onclick = event => show(event.pointerType === 'mouse' || actions.hidden);
         actions.addEventListener('click', event => {
