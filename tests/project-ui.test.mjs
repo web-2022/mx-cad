@@ -21,9 +21,11 @@ test('project toolbar opens, saves and replaces a project only after confirmatio
   const saveButton = page.locator('#save-project-top');
   const tree = page.locator('#project-tree');
   const confirm = page.locator('#new-project-dialog');
-  const upload = name => page.locator('#file-input').setInputFiles({
-   name, mimeType: 'application/dxf', buffer: dxf(350000)
-  });
+  const upload = async name => {
+   const choosing = page.waitForEvent('filechooser');
+   await projectAction(page, '#open');
+   await (await choosing).setFiles({name, mimeType:'application/dxf', buffer:dxf(350000)});
+  };
   await expect(saveButton).toBeDisabled();
   await upload('primer-plano.dxf');
   await expect(tree).toContainText('primer-plano.dxf');

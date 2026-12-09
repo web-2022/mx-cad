@@ -4,7 +4,7 @@ import {_electron as electron} from '@playwright/test';
 test('drawing workspace uses laptop, desktop and ultrawide widths without centered side bands',{timeout:90000},async()=>{
  const app=await electron.launch({args:['.'],env:{...process.env,MX_CAD_TEST:'1'}});
  try{
-  const page=await app.firstWindow();await page.locator('#open').waitFor();const widths=[];
+  const page=await app.firstWindow();await page.locator('#project-trigger').waitFor();const widths=[];
   for(const [width,height] of [[1280,720],[1366,768],[1920,1080],[2560,1440],[3440,1440],[3840,2160],[5120,1440]]){
    await page.setViewportSize({width,height});
    const layout=await page.evaluate(()=>{const s=document.querySelector('.shell').getBoundingClientRect(),w=document.querySelector('.workspace').getBoundingClientRect(),top=document.querySelector('.topbar').getBoundingClientRect();return{viewport:innerWidth,left:s.left,right:s.right,workspace:w.width,topLeft:top.left,topRight:top.right,scroll:document.documentElement.scrollWidth};});

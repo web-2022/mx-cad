@@ -11,7 +11,7 @@ test('DXF local: abrir, capas, zoom, PNG y archivo inválido', { timeout: 90000 
     const page = await app.firstWindow();
     page.setDefaultTimeout(15000);
     const errors = []; page.on('pageerror', error => errors.push(error.message));
-    await page.locator('#open').waitFor();
+    await page.locator('#project-trigger').waitFor();
     await mkdir('test-results', { recursive: true });
     await page.screenshot({ path: 'test-results/inicio-mx-cad.png' });
     assert.equal(await page.locator('#fit').isDisabled(), true);
