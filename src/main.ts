@@ -569,6 +569,7 @@ viewport.addEventListener('mx:draftsolidcreated',()=>{
 installDrafting({
  otherFiles:()=>project.visibleFileNames(),
  selectCad:(p,additive)=>tools?.selectAt(p.x,p.y,additive),
+ deleteSessionSelection:()=>tools?.deleteSelectedDrawings()??false,
  enabled:()=>!controller&&!projectBusy&&!selectedSheet&&!el('viewport').classList.contains('file-view-hidden'),
  project:projectDraftPoint,
  solidOnCanvas:()=>is3D&&!bim,

@@ -154,6 +154,15 @@ test('figures support pasted coordinates, editable dimensions, mouse vertices an
   await page.mouse.click(view.x+view.width*.27,view.y+view.height*.5);
   await expect(properties.getByRole('heading')).toHaveText('Rectángulo');
   await expect(selection).toHaveCount(1);
+  await page.keyboard.press('Delete');
+  await expect(page.locator('#drawing-files')).toContainText('(4)');
+  await expect(selection).toHaveCount(0);
+  await page.locator('#draft-undo').click();
+  await expect(page.locator('#drawing-files')).toContainText('(5)');
+  await page.locator('#draft-redo').click();
+  await expect(page.locator('#drawing-files')).toContainText('(4)');
+  await page.locator('#draft-undo').click();
+  await expect(page.locator('#drawing-files')).toContainText('(5)');
   const raw=await downloadText(app,page,'#save-project-top','figuras.mxproject');
   const project=JSON.parse(raw);
   const [polygon,circle,sphere,mousePolygon]=project.ui.drawings[0].entities;

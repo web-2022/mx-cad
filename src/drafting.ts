@@ -14,6 +14,7 @@ type Adapter = {
  otherFiles():string[];
  cadSources(scope:string,selected:ReadonlySet<CadEntity>,inFrame:(points:ScreenPoint[])=>boolean):{sources:DxfSource[];warnings:string[]};
  selectCad(point:ScreenPoint,additive?:boolean):void;
+ deleteSessionSelection():boolean;
  cadShapes():{entity:CadEntity;points:DraftPoint[];closed:boolean}[];
 };
 type Ellipse = {center:ScreenPoint; rx:number; ry:number};
@@ -557,6 +558,20 @@ export function installDrafting(adapter:Adapter) {
   byId<HTMLDetailsElement>('dxf-menu').open=false;exportDialog.showModal();
  }
  for(const id of ['draw-export','dxf-selection','dxf-visible','dxf-frame'])byId(id).onclick=()=>exportScope(id);
+ function deleteSelection() {
+  if (!selected.size) return adapter.deleteSessionSelection();
+  const updates=draftStore.files.flatMap(file=>{
+   const before=file.entities;
+   const after=before.filter(entity=>!selected.has(entity));
+   return before.length===after.length?[]:[{file,before,after}];
+  });
+  if(!updates.length)return false;
+  selected.clear();
+  edit(()=>updates.forEach(({file,after})=>{file.entities=[...after];}),
+   ()=>updates.forEach(({file,before})=>{file.entities=[...before];}));
+  showProperties();
+  return true;
+ }
  function select(items:DraftEntity[],modify:boolean,remove:boolean) {
   if(!modify&&!remove){selected.clear();cadSelection.clear();}
   for(const entity of new Set(items))if(remove||modify&&selected.has(entity))selected.delete(entity);else selected.add(entity);
@@ -629,6 +644,11 @@ export function installDrafting(adapter:Adapter) {
   viewport.classList.remove('drafting-mode');queue();
  }
  window.addEventListener('keydown',e=>{
+  if(e.key==='Delete'&&!e.repeat&&!e.ctrlKey&&!e.metaKey&&!e.altKey&&!e.shiftKey
+    &&adapter.enabled()&&viewport.dataset.projectLocked!=='true'&&!document.querySelector('dialog[open]')
+    &&!(e.target instanceof HTMLElement&&(e.target.isContentEditable||e.target.closest('input,textarea,select')))){
+   if(deleteSelection())e.preventDefault();
+  }
   if(e.key==='Enter'&&mode==='POLYGON'&&polygon.length>=3&&!document.querySelector('dialog[open]')&&!(e.target instanceof HTMLElement&&e.target.closest('input,textarea,button,summary,select'))){e.preventDefault();finishPolygon();}
   if(e.key==='Escape'&&!dialog.open&&!exportDialog.open){stop();selected.clear();cadSelection.clear();showProperties();}
  });

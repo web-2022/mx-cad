@@ -24,6 +24,7 @@ export class CadTools {
   private edgeCache=new WeakMap<Shape,ReturnType<typeof segments>>();
   private mode:Mode='select'; private snapPoint=false; private snapLine=false;
   private shapes:Shape[]=[]; private drawings:Shape[]=[]; private pending:Point[]=[];
+  private deletedDrawings?:Shape[];
   private selected?:Shape; private picks:Pick[]=[]; private hover?:Pick; private cursor?:Point; private snapped?:Point;
   private down?:{x:number;y:number}; private frame=0; private serial=0;
   private svg:SVGSVGElement; private viewport:HTMLElement; private info:HTMLElement;
@@ -41,7 +42,7 @@ export class CadTools {
     document.getElementById('snap-point')!.onclick=()=>{this.snapPoint=!this.snapPoint;this.sync();};
     document.getElementById('snap-line')!.onclick=()=>{this.snapLine=!this.snapLine;this.sync();};
     document.getElementById('finish-polygon')!.onclick=()=>this.finish();
-    document.getElementById('undo-drawing')!.onclick=()=>{if(this.pending.length)this.pending.pop();else{const removed=this.drawings.pop();if(this.picks.some(p=>p.shape===removed))this.setPicks(this.picks.filter(p=>p.shape!==removed));}this.redraw();this.sync();};
+    document.getElementById('undo-drawing')!.onclick=()=>{if(this.pending.length)this.pending.pop();else if(this.deletedDrawings){this.drawings=this.deletedDrawings;this.deletedDrawings=undefined;}else{const removed=this.drawings.pop();if(this.picks.some(p=>p.shape===removed))this.setPicks(this.picks.filter(p=>p.shape!==removed));}this.redraw();this.sync();};
     const actions=document.createElement('div');actions.innerHTML='<button id="undo-property" title="Deshacer cambio de color">↶ Color</button><button id="redo-property" title="Rehacer cambio de color">↷ Color</button>';selection.append(actions);const measureSpace=document.createElement('select');measureSpace.id='measure-space';measureSpace.setAttribute('aria-label','Espacio de medición de ángulos');measureSpace.innerHTML='<option value="xy">Ángulos XY</option><option value="3d">Ángulos espaciales (puntos capturados)</option>';selection.append(measureSpace);
     document.getElementById('undo-property')!.onclick=()=>{if(this.edits.undo())this.changed();};document.getElementById('redo-property')!.onclick=()=>{if(this.edits.redo())this.changed();};
     document.getElementById('save-drawings')!.onclick=()=>this.download();
@@ -93,7 +94,7 @@ export class CadTools {
     // Shapes are rebuilt after a document change: map each pick to its new shape (same id, else same entity).
     this.setPicks(previous.map(p=>p.world||p.shape.origin==='Sesión'?p:{...p,shape:this.shapes.find(s=>s.id===p.shape.id&&s.entity===p.shape.entity)??this.shapes.find(s=>s.entity===p.shape.entity)??p.shape}));
     for(const entity of new Set(entities.filter(Boolean)))this.viewport.dispatchEvent(new CustomEvent('mx:entityedit',{detail:{entity}}));}
-  reset(lazy=false){this.edits.reset();this.angleLabels=[];this.drawings=[];this.pending=[];this.selected=undefined;this.picks=[];this.hover=undefined;this.cursor=undefined;this.snapped=undefined;this.setMode('select');if(lazy){this.shapes=[];this.worldShapes.clear();this.index=new ShapeIndex([]);}else this.refresh();this.select();}
+  reset(lazy=false){this.edits.reset();this.angleLabels=[];this.drawings=[];this.deletedDrawings=undefined;this.pending=[];this.selected=undefined;this.picks=[];this.hover=undefined;this.cursor=undefined;this.snapped=undefined;this.setMode('select');if(lazy){this.shapes=[];this.worldShapes.clear();this.index=new ShapeIndex([]);}else this.refresh();this.select();}
   refresh(){const doc=this.viewer.getDocument(),source=this.viewer.renderer.getSourceDocument();this.shapes=doc?shapesFromDocument(doc):[];
     this.worldShapes=new Map((source?shapesFromDocument(source,{world3D:true}):[]).map(s=>[s.id,s]));
     if(source){const entities=new Map<string,import('./vendor/cad/index').CadEntity>();const visit=(list:import('./vendor/cad/index').CadEntity[])=>{for(const e of list){if(e.handle)entities.set(e.handle.toUpperCase(),e);if(e.attribs)visit(e.attribs);}};visit(source.entities);for(const block of Object.values(source.blocks))visit(block.entities);for(const shape of this.shapes)if(shape.entity?.handle)shape.entity=entities.get(shape.entity.handle.toUpperCase())??shape.entity;}
@@ -161,7 +162,7 @@ export class CadTools {
     for(const mode of ['select','pan','measure','angle','angle-lines','line','polygon'])document.getElementById(`tool-${mode}`)!.setAttribute('aria-pressed',String(this.mode===mode));
     document.getElementById('snap-point')!.setAttribute('aria-pressed',String(this.snapPoint));document.getElementById('snap-line')!.setAttribute('aria-pressed',String(this.snapLine));
     (document.getElementById('finish-polygon') as HTMLButtonElement).disabled=this.mode!=='polygon'||this.pending.length<3;
-    (document.getElementById('undo-drawing') as HTMLButtonElement).disabled=!this.pending.length&&!this.drawings.length;
+    (document.getElementById('undo-drawing') as HTMLButtonElement).disabled=!this.pending.length&&!this.drawings.length&&!this.deletedDrawings;
     (document.getElementById('save-drawings') as HTMLButtonElement).disabled=!this.drawings.length&&!this.layerOptions.layers().length;
     (document.getElementById('undo-property') as HTMLButtonElement).disabled=!this.edits.canUndo;(document.getElementById('redo-property') as HTMLButtonElement).disabled=!this.edits.canRedo;
     document.getElementById('cad-command')!.textContent=instructions[this.mode];
@@ -207,7 +208,18 @@ export class CadTools {
   }
   private commit(type:string,closed:boolean){
     const points=this.pending.map(p=>({...p}));const layer=this.layerOptions.activeLayer();if(type!=='MEDICION')this.layerOptions.created(layer);const s:Shape={id:`session-${++this.serial}`,type,layer,points,nodes:points,closed,origin:'Sesión'};
-    this.drawings.push(s);this.pending=[];this.select(s);
+    this.deletedDrawings=undefined;this.drawings.push(s);this.pending=[];this.select(s);
+  }
+  deleteSelectedDrawings() {
+    const selected=new Set(this.picks.map(p=>p.shape));
+    const remaining=this.drawings.filter(shape=>shape.type==='MEDICION'||!selected.has(shape));
+    if(remaining.length===this.drawings.length)return false;
+    this.deletedDrawings=this.drawings.filter(shape=>shape.type!=='MEDICION');
+    this.drawings=remaining;
+    this.setPicks(this.picks.filter(p=>remaining.includes(p.shape)||p.shape.origin==='Plano'));
+    this.sync();
+    this.redraw();
+    return true;
   }
   refreshMeasurements(){this.setPicks(this.picks);this.redraw();}
   clearSelection(){this.select();this.redraw();}
