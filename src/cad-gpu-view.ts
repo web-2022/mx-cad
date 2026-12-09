@@ -1,4 +1,4 @@
-import type {DraftSolid, SolidType} from './drafting-data';
+import type {DraftBounds, DraftSolid, SolidType} from './drafting-data';
 import {selectionColor} from './selection-style.ts';
 import {measurementValue} from './measurement-units';
 import {draftProjection,draftCapture} from './three-drafting';
@@ -14,6 +14,7 @@ interface Edge {a:P;b:P;n:P;other?:P;owner:number;owners:number[];direction:numb
 export class CadGpuView {
  readonly canvas:HTMLCanvasElement;
  private draftSolidGroup = new T.Group();
+ private draftBounds?: DraftBounds;
  private draftSolidSignature = '';
  private draftSolidGeometries = new Map<SolidType, InstanceType<typeof T.BufferGeometry>>();
  private renderer:any;private scene=new T.Scene();private root=new T.Group();private camera:any;private orbit:any;
@@ -162,8 +163,12 @@ export class CadGpuView {
   this.draftSolidGeometries.set(type,geometry);
   return geometry;
  }
- setDraftSolids(solids: DraftSolid[]) {
-  if (!this.doc && solids.length && !this.draftSolidGroup.children.length) this.origin = {...solids[0].center};
+ setDraftGeometry(solids: DraftSolid[], bounds?: DraftBounds, recenter=false) {
+  if(!this.doc && bounds && (recenter || !this.draftBounds)){
+   const {min,max}=bounds;
+   this.origin={x:(min.x+max.x)/2,y:(min.y+max.y)/2,z:(min.z+max.z)/2};
+  }
+  this.draftBounds=bounds;
   const signature=JSON.stringify([this.origin,solids]);
   if(signature===this.draftSolidSignature)return;
   this.draftSolidSignature=signature;
@@ -195,7 +200,6 @@ export class CadGpuView {
    });
    const mesh = new T.Mesh(this.solidGeometry(type),material);
    mesh.userData.draftSolidId = id;
-   mesh.userData.draftRadius = type==='SPHERE'?dimensions.x:type==='CUBE'?Math.sqrt(3)*dimensions.x/2:Math.hypot(dimensions.x,dimensions.z/2);
    mesh.position.set(center.x-this.origin.x,center.y-this.origin.y,center.z-this.origin.z);
    mesh.scale.set(dimensions.x,dimensions.y,dimensions.z);
    this.draftSolidGroup.add(mesh);
@@ -213,7 +217,7 @@ export class CadGpuView {
   const cadHit=this.hit(x,y);
   if(!cadHit || hit.distance<=cadHit.distance)return hit.object.userData.draftSolidId;
  }
- draftProject(p:{x:number;y:number;z:number}){return draftProjection(this.camera,this.canvas,[this.origin.x,this.origin.y,this.origin.z],p);}
+ draftProject(p:{x:number;y:number;z:number}){return draftProjection(this.camera,this.canvas,[this.origin.x,this.origin.y,this.origin.z],p,false);}
  draftCapture(x:number,y:number,mode:string,z:number){
   if(mode==='face'){
    const hit=this.hit(x,y);
@@ -276,7 +280,10 @@ export class CadGpuView {
  setState(s:{position:number[];target:number[];zoom:number;[key:string]:any}){if(s.up)this.camera.up.fromArray(s.up);for(const key of ['left','right','top','bottom','near','far'])if(Number.isFinite(s[key]))this.camera[key]=s[key];this.camera.position.fromArray(s.position);this.orbit.target.fromArray(s.target);this.camera.zoom=s.zoom;this.camera.updateProjectionMatrix();this.orbit.update();this.queueDraw();}
  setInteractionMode(mode:'select'|'pan'|'orbit'){this.action=mode;this.orbit.enableRotate=mode==='orbit';this.orbit.mouseButtons.LEFT=mode==='pan'?T.MOUSE.PAN:mode==='select'?null:T.MOUSE.ROTATE;}
  preset(view:string){const directions:Record<string,number[]>={top:[0,0,1],front:[0,-1,0],side:[1,0,0],iso:[1,-1,.8]},d=directions[view]??directions.iso;this.camera.position.set(...d).normalize().multiplyScalar(this.radius()*3);this.camera.up.set(0,0,1);if(view==='top')this.camera.up.set(0,1,0);this.orbit.target.set(0,0,0);this.fit();}
- private radius(){let radius=1;for(const mesh of this.draftSolidGroup.children)radius=Math.max(radius,mesh.position.length()+mesh.userData.draftRadius);for(let i=0;i<this.positions.length;i+=3)radius=Math.max(radius,Math.hypot(this.positions[i],this.positions[i+1],this.positions[i+2]));if(this.lines?.geometry.boundingSphere===null)this.lines.geometry.computeBoundingSphere();if(this.points?.geometry.boundingSphere===null)this.points.geometry.computeBoundingSphere();return Math.max(radius,this.lines?.geometry.boundingSphere?.radius??0,this.points?.geometry.boundingSphere?.radius??0);}
+ private radius(){let radius=1;if(this.draftBounds){
+  const {min,max}=this.draftBounds;
+  radius=Math.max(radius,Math.hypot(...(['x','y','z'] as const).map(axis=>Math.max(Math.abs(min[axis]-this.origin[axis]),Math.abs(max[axis]-this.origin[axis])))));
+ }for(let i=0;i<this.positions.length;i+=3)radius=Math.max(radius,Math.hypot(this.positions[i],this.positions[i+1],this.positions[i+2]));if(this.lines?.geometry.boundingSphere===null)this.lines.geometry.computeBoundingSphere();if(this.points?.geometry.boundingSphere===null)this.points.geometry.computeBoundingSphere();return Math.max(radius,this.lines?.geometry.boundingSphere?.radius??0,this.points?.geometry.boundingSphere?.radius??0);}
  fit(){const radius=this.radius();this.camera.near=Math.max(radius/10000,.001);this.camera.far=radius*100;this.camera.zoom=1;const aspect=this.host.clientWidth/Math.max(this.host.clientHeight,1);const h=radius*1.15/Math.min(aspect,1);this.camera.left=-h*aspect;this.camera.right=h*aspect;this.camera.top=h;this.camera.bottom=-h;this.camera.updateProjectionMatrix();this.orbit.target.set(0,0,0);if(this.camera.position.length()<radius*2)this.camera.position.normalize().multiplyScalar(radius*3);this.orbit.update();this.queueDraw();}
  fitFile(id:string){const box=new T.Box3();for(const s of [...this.surfaces,...this.lineSources])if(s.entity?.mxProjectId===id)for(const p of s.points)box.expandByPoint(new T.Vector3(p.x-this.origin.x,p.y-this.origin.y,(p.z??0)-this.origin.z));if(box.isEmpty()){this.fit();return;}const center=box.getCenter(new T.Vector3()),radius=Math.max(box.getSize(new T.Vector3()).length()/2,.001),direction=this.camera.position.clone().sub(this.orbit.target).normalize();this.orbit.target.copy(center);this.camera.position.copy(center).addScaledVector(direction,radius*3);const aspect=this.host.clientWidth/this.host.clientHeight,h=radius*1.15/Math.min(aspect,1);this.camera.left=-h*aspect;this.camera.right=h*aspect;this.camera.top=h;this.camera.bottom=-h;this.camera.zoom=1;this.camera.updateProjectionMatrix();this.orbit.update();this.queueDraw();}
  fitSelection(){if(this.selected===undefined)return;const root=this.components[this.selected],box=new T.Box3();for(let i=0;i<this.surfaces.length;i++)if(this.components[i]===root)for(const p of this.surfaces[i].points)box.expandByPoint(new T.Vector3(p.x-this.origin.x,p.y-this.origin.y,(p.z??0)-this.origin.z));if(box.isEmpty())return;const center=box.getCenter(new T.Vector3()),radius=Math.max(box.getSize(new T.Vector3()).length()/2,.001),direction=this.camera.position.clone().sub(this.orbit.target).normalize();this.orbit.target.copy(center);this.camera.position.copy(center).addScaledVector(direction,radius*3);const aspect=this.host.clientWidth/this.host.clientHeight,h=radius*1.15/Math.min(aspect,1);this.camera.left=-h*aspect;this.camera.right=h*aspect;this.camera.top=h;this.camera.bottom=-h;this.camera.zoom=1;this.camera.updateProjectionMatrix();this.orbit.update();this.queueDraw();}

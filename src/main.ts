@@ -2,7 +2,7 @@ import {installTerrain} from './terrain-ui';
 import {patchDxfLayerOperations} from './dxf-layer-edits';
 import {LayerPanel} from './layer-panel';
 import {layerOperations,replayLayerOperations} from './cad-layers';
-import {defaultDrawingColor, draftStore, isDraftSolid, visibleDraftSolids} from './drafting-data';
+import {defaultDrawingColor, draftStore, visibleDraftBounds, visibleDraftSolids} from './drafting-data';
 import {installMeasurementUI,setMeasurementSource,measurementNumber,measurementValue,displayUnit} from './measurement-units';
 import {cadDxfSources} from './cad-dxf-scope';
 import {installDrafting} from './drafting';
@@ -100,10 +100,16 @@ const viewer = new CadViewer({
 
 function currentCad3D():View3D|undefined{return view3D;}
 function worldShapes(doc:CadDocument){return shapesFromDocument(doc,{world3D:true}).map(s=>({...s,color:s.entity?resolveCadColor({...s.entity,layer:s.layer},doc):undefined}));}
-function updateWireInfo(){const z=view3D?.heightSummary,solids=visibleDraftSolids().length,fmt=(n:number)=>n.toLocaleString('es-PE',{maximumFractionDigits:3});el('wire-info').textContent=z?`Alturas Z: ${fmt(z.min)} a ${fmt(z.max)} · ${z.atZero} trazos en Z=0 · unidades del archivo · GPU`:solids?`${solids} figuras 3D sombreadas · GPU`:'Sin geometría 3D compatible';}
+function updateWireInfo(){
+ const z=view3D?.heightSummary,fmt=(n:number)=>n.toLocaleString('es-PE',{maximumFractionDigits:3});
+ el('wire-info').textContent=z
+  ? `Alturas Z: ${fmt(z.min)} a ${fmt(z.max)} · ${z.atZero} trazos en Z=0 · unidades del archivo · GPU`
+  : 'Vista 3D de los dibujos del proyecto';
+}
 function setView3D(enabled: boolean,refresh=true) {
   const solids=enabled?visibleDraftSolids():[];
-  if(enabled && !documentModel && !solids.length)return;
+  const bounds=enabled?visibleDraftBounds(solids):undefined;
+  if(enabled && !documentModel && !bounds)return;
   if(selectedSheet){if(enabled)selectSpace('model');else return;}
   if(enabled && !view3D){try{view3D=new View3D(el('viewer-3d'));view3D.background(document.querySelector('.shell')!.classList.contains('light-view'));}catch(error){notice('No se pudo iniciar WebGL2. La vista Model 2D sigue disponible. '+String(error),true);return;}}
   is3D=enabled;view3D?.setVisible(enabled);el('wire-info').hidden=!enabled;
@@ -122,10 +128,11 @@ function setView3D(enabled: boolean,refresh=true) {
   el('drawing-region').hidden=enabled||regions.length<2;
   if(enabled){
     const count=documentModel?view3D!.setDocument(documentModel,false):0;
-    view3D!.setDraftSolids(solids);
+    view3D!.setDraftGeometry(solids,bounds,true);
     view3D!.preset('iso');
     updateWireInfo();
-    notice(count||solids.length?'Vista 3D por GPU. Las caras compatibles se sombrean; consulta Representación 3D y sus avisos. ACIS y objetos sin teselación pueden faltar.':'Este archivo no contiene líneas o polilíneas compatibles con la vista 3D.',!count);
+    if(documentModel)notice(count||bounds?'Vista 3D por GPU. Las caras compatibles se sombrean; consulta Representación 3D y sus avisos. ACIS y objetos sin teselación pueden faltar.':'Este archivo no contiene geometría compatible con la vista 3D.',!count&&!bounds);
+    else el('notice').hidden=true;
   }else {if(sourceStyleDirty&&documentModel){const state=viewer.renderer.getViewState();viewer.renderer.setDocument(documentModel);viewer.renderer.setViewState(state);sourceStyleDirty=false;}viewer.resize();if(refresh)tools?.refresh();const m=documentModel?.savedView?.sceneTransform;drawAxes(el<SVGSVGElement & HTMLElement>('axis-indicator'),m&&documentModel?.savedView?.sceneTransformApplied!==false?{x:{x:m.a,y:m.b},y:{x:m.c,y:m.d},z:{x:0,y:0}}:topAxes);}
   navigation?.refresh();
 }
@@ -445,7 +452,7 @@ tools = new CadTools(viewer, {
 });
 function navigationAdapter():NavigationAdapter {
   const context=bim?'bim':selectedSheet?'paper':is3D?'wire':'model';
-  const enabled=!!(active||bim||is3D||draftStore.files.some(file=>file.visible&&file.entities.some(entity=>isDraftSolid(entity.type))))&&!controller&&!projectBusy&&!el('viewport').classList.contains('file-view-hidden');
+  const enabled=!!(active||bim||is3D||draftStore.files.some(file=>file.visible&&file.entities.length>0))&&!controller&&!projectBusy&&!el('viewport').classList.contains('file-view-hidden');
   if(bim)return {key:fileRevision+':bim',revision:fileRevision,context,enabled,canvas:bim.canvas,state:()=>bim!.getState(),restore:s=>bim!.setState(s),zoom:f=>bim!.zoom(f),fit:()=>bim!.fit(),window:b=>bim!.zoomWindow(b),setMode:m=>bim!.setInteractionMode(m),preset:v=>bim!.preset(v)};
   if(selectedSheet&&paperView)return {key:fileRevision+':paper:'+selectedSheet.id,revision:fileRevision,context,enabled,canvas:paperView.canvas,state:()=>paperView!.getState(),restore:s=>paperView!.setState(s),zoom:f=>paperView!.zoom(f),fit:()=>paperView!.fit(),window:b=>paperView!.zoomWindow(b),setMode:m=>paperView!.setInteractionMode(m)};
   if(is3D&&view3D)return {key:fileRevision+':wire',revision:fileRevision,context,enabled,canvas:view3D.canvas,state:()=>view3D!.getState(),restore:s=>view3D!.setState(s),zoom:f=>view3D!.zoom(f),fit:()=>view3D!.fit(),window:b=>view3D!.zoomWindow(b),setMode:m=>view3D!.setInteractionMode(m),preset:v=>{if(v==='top'&&!view3D!.metrics.triangles)setView3D(false);else view3D!.preset(v);}};
@@ -560,7 +567,11 @@ const draftingCadFiles=()=>bim&&'draftCadFiles' in bim
  : documentModel?[{doc:documentModel,name:currentName,visible:draftVisibleCad}]:[];
 installTerrain(draftingCadFiles,openFiles,()=>!controller&&!projectBusy);
 extraTools.append(el('terrain-open'));
-window.addEventListener('mx:draftchange',()=>{if(is3D)view3D?.setDraftSolids(visibleDraftSolids());});
+window.addEventListener('mx:draftchange',()=>{
+ if(!is3D||!view3D)return;
+ const solids=visibleDraftSolids();
+ view3D.setDraftGeometry(solids,visibleDraftBounds(solids));
+});
 viewport.addEventListener('mx:draftsolidcreated',()=>{
   if(bim || selectedSheet)return;
   // The navigation command also updates its active preset and fits the new solid.

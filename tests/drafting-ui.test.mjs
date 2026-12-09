@@ -123,9 +123,12 @@ test('figures support pasted coordinates, editable dimensions, mouse vertices an
   await expect(gpu).toBeVisible();
   await expect.poll(()=>gpu.evaluate(canvas=>{
    const gl=canvas.getContext('webgl2');
-   if(!gl)return 0;
+   const sphere=document.querySelector('.draft-overlay:not(.draft-aids) ellipse');
+   if(!gl||!sphere)return 0;
+   const relativeY=sphere.cy.baseVal.value/sphere.ownerSVGElement.viewBox.baseVal.height;
+   const row=Math.floor(canvas.height*(1-relativeY));
    const pixels=new Uint8Array(4*canvas.width);
-   gl.readPixels(0,Math.floor(canvas.height/2),canvas.width,1,gl.RGBA,gl.UNSIGNED_BYTE,pixels);
+   gl.readPixels(0,row,canvas.width,1,gl.RGBA,gl.UNSIGNED_BYTE,pixels);
    const shades=new Set();
    for(let index=0;index<pixels.length;index+=4)if(pixels[index+2]>pixels[index]+45)shades.add(pixels[index+2]);
    return shades.size;
@@ -219,6 +222,49 @@ test('cube, cylinder and cone render as shaded solids and keep their edited dime
   const data=JSON.parse(await downloadText(app,page,'#save-project-top','solidos.mxproject'));
   assert.deepEqual(data.ui.drawings[0].entities.map(entity=>entity.type),['CUBE','CYLINDER','CONE']);
   assert.equal(data.ui.drawings[0].entities[1].points[1].z,20);
+ }finally{
+  await browser?.close();
+  await app?.close();
+ }
+});
+
+test('orbiting fits the complete drawing when flat outlines extend far beyond a solid', {timeout:90000}, async () => {
+ const browser=process.env.MX_BLOCK_BROWSER?await chromium.launch({
+  executablePath:process.env.MX_BLOCK_BROWSER,args:['--no-sandbox','--enable-unsafe-swiftshader']
+ }):undefined;
+ const app=browser?undefined:await electron.launch({args:['.','--enable-unsafe-swiftshader'],env:{...process.env,MX_CAD_TEST:'1'}});
+ try {
+  const page=browser?await browser.newPage({viewport:{width:1500,height:950}}):await app.firstWindow();
+  if(browser)await page.goto(process.env.MX_DWG_URL??'http://127.0.0.1:4173/');
+  const point=(x,y,z=0)=>({x:350000+x,y:8400000+y,z:4500+z});
+  const drawings=[{id:'orbit',name:'Órbita.dxf',visible:true,entities:[
+   {id:'outline',type:'POLYGON',points:[point(-120,-60),point(165,-35),point(130,80),point(-95,45)]},
+   {id:'rectangle',type:'RECTANGLE',points:[point(147,-62),point(173,-42)]},
+   {id:'sphere',type:'SPHERE',points:[point(0,0,2),point(2,0,2)]}
+  ]}];
+  const project={format:'mx-cad-project',version:2,entries:[],assets:[],ui:{drawings,activeDrawing:'orbit'}};
+  await page.locator('#project-input').setInputFiles({name:'orbita.mxproject',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(project))});
+  await expect(page.locator('#drawing-files')).toContainText('(3)');
+  await page.locator('#nav-iso').click();
+  const canvas=page.locator('#viewer-3d canvas');
+  await expect(canvas).toBeVisible();
+  await expect(page.locator('#notice.error')).toBeHidden();
+  const outlines=page.locator('.draft-overlay:not(.draft-aids) polyline');
+  const allInView=()=>outlines.evaluateAll(nodes=>nodes.length===2&&nodes.every(node=>{
+   const box=node.getBBox(),svg=node.ownerSVGElement.viewBox.baseVal;
+   return box.x>=0&&box.y>=0&&box.x+box.width<=svg.width&&box.y+box.height<=svg.height;
+  }));
+  await expect.poll(allInView).toBe(true);
+  const first=await outlines.first().getAttribute('points');
+  const view=await canvas.boundingBox();
+  await page.mouse.move(view.x+view.width*.45,view.y+view.height*.45);
+  await page.mouse.down();
+  await page.mouse.move(view.x+view.width*.65,view.y+view.height*.65,{steps:12});
+  await page.mouse.up();
+  await expect.poll(()=>outlines.first().getAttribute('points')).not.toBe(first);
+  await expect.poll(allInView).toBe(true);
+  await page.locator('#nav-side').click();
+  await expect.poll(allInView).toBe(true);
  }finally{
   await browser?.close();
   await app?.close();

@@ -106,6 +106,29 @@ export function visibleDraftSolids(): DraftSolid[] {
   return [{id:entity.id,type:entity.type,center,dimensions,color:entity.color??defaultDrawingColor}];
  }):[]);
 }
+export type DraftBounds = {min:DraftPoint; max:DraftPoint};
+export function visibleDraftBounds(solids: DraftSolid[]): DraftBounds | undefined {
+ const min={x:Infinity,y:Infinity,z:Infinity},max={x:-Infinity,y:-Infinity,z:-Infinity};
+ const include=(point:DraftPoint)=>{
+  for(const axis of ['x','y','z'] as const){
+   min[axis]=Math.min(min[axis],point[axis]);
+   max[axis]=Math.max(max[axis],point[axis]);
+  }
+ };
+ for(const file of draftStore.files)if(file.visible){
+  for(const entity of file.entities)if(!isDraftSolid(entity.type)){
+   for(const path of draftPaths(entity.type,entity.points))for(const point of path)include(point);
+  }
+ }
+ for(const {type,center,dimensions} of solids){
+  const x=dimensions.x/(type==='CUBE'?2:1);
+  const y=dimensions.y/(type==='CUBE'?2:1);
+  const z=dimensions.z/(type==='SPHERE'?1:2);
+  include({x:center.x-x,y:center.y-y,z:center.z-z});
+  include({x:center.x+x,y:center.y+y,z:center.z+z});
+ }
+ return Number.isFinite(min.x)?{min,max}:undefined;
+}
 export const lineweights = [0,5,9,13,15,18,20,25,30,35,40,50,53,60,70,80,90,100,106,120,140,158,200,211];
 
 export type DxfEntity = {
