@@ -94,7 +94,7 @@ test('project toolbar opens, saves and replaces a project only after confirmatio
  }
 });
 
-test('saving four points uses the chosen destination and suggests its name next time', {timeout:90000}, async () => {
+test('saving four points updates the file selected when the project was created', {timeout:90000}, async () => {
  const browser = process.env.MX_BLOCK_BROWSER ? await chromium.launch({
   executablePath:process.env.MX_BLOCK_BROWSER,
   args:['--no-sandbox','--enable-unsafe-swiftshader','--disable-dev-shm-usage']
@@ -105,14 +105,19 @@ test('saving four points uses the chosen destination and suggests its name next 
   if (browser) await page.goto(process.env.MX_DWG_URL ?? 'http://127.0.0.1:4173/');
   await page.evaluate(() => {
    window.pickerCalls = [];
+   window.savedVersions = [];
    window.showSaveFilePicker = async options => {
     window.pickerCalls.push(options.suggestedName);
     if (window.pickerCalls.length > 1) throw new DOMException('Cancelled', 'AbortError');
     return {name:'Cuatro puntos.mxproject', async createWritable() {
-     return {async write(text) {window.savedProject = JSON.parse(text);}, async close() {}, async abort() {}};
+     return {async write(text) {window.savedVersions.push(JSON.parse(text));}, async close() {}, async abort() {}};
     }};
    };
   });
+  await projectAction(page, '#clear');
+  await page.getByLabel('Nombre del proyecto', {exact:true}).fill('Cuatro puntos');
+  await page.getByRole('button', {name:'Crear y guardar…'}).click();
+  await expect.poll(() => page.evaluate(() => window.savedVersions[0]?.entries)).toEqual([]);
   await page.locator('#draw-menu').hover();
   await page.locator('#draw-point').click();
   for (let index = 0; index < 4; index++) {
@@ -125,10 +130,11 @@ test('saving four points uses the chosen destination and suggests its name next 
   }
   await expect(page.locator('#drawing-files')).toContainText('(4)');
   await projectAction(page, '#save-project-top');
-  await expect.poll(() => page.evaluate(() => window.savedProject?.ui.drawings[0].entities.length)).toBe(4);
+  await expect.poll(() => page.evaluate(() => window.savedVersions[1]?.ui.drawings[0].entities.length)).toBe(4);
   await expect(page.locator('#notice')).toContainText('Cuatro puntos.mxproject');
   await page.keyboard.press('Control+s');
-  await expect.poll(() => page.evaluate(() => window.pickerCalls)).toEqual(['proyecto.mxproject','Cuatro puntos.mxproject']);
+  await expect.poll(() => page.evaluate(() => window.savedVersions.length)).toBe(3);
+  assert.deepEqual(await page.evaluate(() => window.pickerCalls), ['Cuatro puntos.mxproject']);
   await expect(page.locator('#save-project-dialog')).toBeHidden();
   await expect(page.locator('#drawing-files')).toContainText('(4)');
  } finally {

@@ -103,7 +103,9 @@ Lectura local de DM heredado compatible, bloques GPU con dimensiones reales, fil
 En el menú **Proyecto**, **Nuevo proyecto** permite nombrar y guardar un proyecto
 vacío o empezar con **Crear sin guardar**. **Abrir proyecto** restaura un archivo `.mxproject` y **Guardar proyecto** permite elegir el nombre y
 la ubicación si el navegador ofrece un selector de guardado. En los demás casos,
-el archivo se descarga con el nombre indicado. **Cargar archivos** incorpora
+el archivo se descarga con el nombre indicado. Si el selector da permiso de
+escritura, los siguientes guardados de esa sesión actualizan el mismo archivo.
+**Cargar archivos** incorpora
 planos y modelos al proyecto actual. Estos paquetes incluyen
 copias de los archivos importados, referencias y ajustes, además de los archivos
 de dibujo nuevos. El límite de archivos originales sigue siendo 128 MiB. También

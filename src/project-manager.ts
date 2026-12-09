@@ -55,6 +55,7 @@ export class ProjectManager {
     private selected?: string;
     private saved = '';
     private projectName = 'proyecto.mxproject';
+    private saveDestination?: SaveDestination;
     get activeFileId(){return this.active;}
     measurementSceneContext(){if(!this.composite)return undefined;const entries=this.entries.filter(e=>e.visible&&(this.docs.has(e.id)||this.models.has(e.id))),units=entries.map(e=>{const d=this.docs.get(e.id);return unitKey(d?.header?.$INSUNITS??d?.header?.INSUNITS??d?.units??this.models.get(e.id)?.units)??measurementSettings.assignments[e.id];});const common=units.length&&units.every(u=>u&&u===units[0])?units[0]:undefined;return{id:'scene:'+entries.map(e=>e.id).join(','),unit:common,name:'Vista conjunta · '+(common?unitDefinitions[common].label:'unidades no declaradas o incompatibles'),blocked:!common};}
     private busy = false;
@@ -149,7 +150,7 @@ export class ProjectManager {
             e.resources.push(file);
         }
     }
-    reset() { draftStore.files=[];draftStore.activeId=undefined;window.dispatchEvent(new Event('mx:drafts-restored'));
+    reset() { this.saveDestination = undefined; draftStore.files=[];draftStore.activeId=undefined;window.dispatchEvent(new Event('mx:drafts-restored'));
         this.entries = []; this.active = undefined; this.selected = undefined; this.composite = false; this.compositeState = null; this.docs.clear(); this.models.clear(); this.infos.clear(); this.render(); }
     async add(files: File[]) {
         if (this.busy)
@@ -397,18 +398,25 @@ export class ProjectManager {
         this.busy = true;
         try {
             this.render();
-            const destination = await this.pickDestination(this.projectName);
+            const destination = this.saveDestination ?? await this.pickDestination(this.projectName);
             const name = destination?.name ?? await this.askDownloadName();
             if (!name) return;
             this.snapshot();
             const text = await writeProject(this.entries, this.active, this.adapter.light(), this.composite, this.composite ? this.compositeState : null, { measurements:measurementSettings, drawings: draftStore.files, activeDrawing: draftStore.activeId??null, selected: this.selected??null, rightCollapsed: document.querySelector('.shell')!.classList.contains('right-collapsed'), leftCollapsed: document.querySelector('.shell')!.classList.contains('left-collapsed') });
             await this.writeProjectFile(text, name, destination);
             this.projectName = name;
+            this.saveDestination = destination;
             this.saved = this.fingerprint();
             this.adapter.notice(destination ? 'Proyecto guardado: ' + name : 'Descarga iniciada: ' + name);
             return destination ? 'saved' : 'downloaded';
         } catch (error) {
-            if (!(error instanceof DOMException && error.name === 'AbortError')) this.adapter.notice(String(error), true);
+            if (this.saveDestination && error instanceof DOMException &&
+                ['NotAllowedError', 'NotFoundError', 'SecurityError'].includes(error.name)) {
+                this.saveDestination = undefined;
+                this.adapter.notice('No se pudo escribir en el archivo anterior. Pulsa Guardar proyecto para elegir de nuevo la ubicación.', true);
+            } else if (!(error instanceof DOMException && error.name === 'AbortError')) {
+                this.adapter.notice(String(error), true);
+            }
         } finally {
             this.busy = false;
             this.render();
@@ -458,6 +466,7 @@ export class ProjectManager {
             restoreMeasurementSettings(restoredMeasurements);window.dispatchEvent(new Event('mx:unitschange'));draftStore.files=restoredDrafts;draftStore.activeId=restoredDrafts.find(d=>d.id===p.ui?.activeDrawing)?.id;window.dispatchEvent(new Event('mx:drafts-restored'));
             this.saved = this.fingerprint();
             this.projectName = file.name;
+            this.saveDestination = undefined;
         }
         catch (error) {
             this.entries = previous.entries;
@@ -573,6 +582,7 @@ export class ProjectManager {
             this.adapter.clear();
             this.reset();
             this.projectName = name;
+            this.saveDestination = destination;
             this.saved = '';
             if (choice !== 'temporary') {
                 this.adapter.notice(destination ? 'Proyecto creado: ' + name : 'Proyecto creado. Descarga iniciada: ' + name);
@@ -804,6 +814,9 @@ export class ProjectManager {
         }
         document.getElementById('stat-files')!.textContent = String(this.entries.length+draftStore.files.length);
         document.getElementById('file-count')!.textContent = (this.entries.length+draftStore.files.length) + ' archivo(s) en proyecto';
+        const saveButton = document.getElementById('save-project-top')!;
+        saveButton.textContent = this.saveDestination ? 'Guardar proyecto' : 'Guardar proyecto…';
+        saveButton.title = this.saveDestination ? 'Actualizar ' + this.saveDestination.name : 'Elegir dónde guardar el proyecto';
         this.adapter.locked?.(this.busy);
     }
     visibleFileNames() { return this.entries.filter(e=>e.visible).map(e=>e.label??e.file.name); }
