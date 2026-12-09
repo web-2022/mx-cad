@@ -52,6 +52,7 @@ test('project toolbar opens, saves and replaces a project only after confirmatio
   await upload('otro-plano.dxf');
   await expect(tree).toContainText('otro-plano.dxf');
   await expect(saveButton).toBeEnabled();
+  await page.evaluate(()=>Object.defineProperty(window,'showOpenFilePicker',{configurable:true,value:undefined}));
   const chooseProject = async () => {
    const choosing = page.waitForEvent('filechooser');
    await projectAction(page, '#open-project-top');
@@ -88,6 +89,19 @@ test('project toolbar opens, saves and replaces a project only after confirmatio
   await createNamedProject();
   await expect.poll(() => page.evaluate(() => window.savedEmptyProject?.entries)).toEqual([]);
   await expect(tree).not.toContainText('primer-plano.dxf');
+  if(browser){
+   await page.evaluate(()=>Object.defineProperty(window,'showSaveFilePicker',{configurable:true,value:undefined}));
+   const initial=page.waitForEvent('download');
+   await createNamedProject();
+   assert.equal((await initial).suggestedFilename(),'Plan Norte.mxproject');
+   await upload('plano-nuevo.dxf');
+   await expect(tree).toContainText('plano-nuevo.dxf');
+   await expect(saveButton).toBeEnabled();
+   const repeated=page.waitForEvent('download');
+   await projectAction(page,'#save-project-top');
+   assert.equal((await repeated).suggestedFilename(),'Plan Norte.mxproject');
+   await expect(page.locator('#save-project-dialog')).toBeHidden();
+  }
  } finally {
   await browser?.close();
   await app?.close();
@@ -137,6 +151,25 @@ test('saving four points updates the file selected when the project was created'
   assert.deepEqual(await page.evaluate(() => window.pickerCalls), ['Cuatro puntos.mxproject']);
   await expect(page.locator('#save-project-dialog')).toBeHidden();
   await expect(page.locator('#drawing-files')).toContainText('(4)');
+  const savedProject=await page.evaluate(()=>JSON.stringify(window.savedVersions.at(-1)));
+  await page.reload();
+  await page.evaluate(text=>{
+   window.savePickerCalls=0;
+   window.showSaveFilePicker=async()=>{window.savePickerCalls++;throw new DOMException('Unexpected picker','AbortError');};
+   window.showOpenFilePicker=async()=>[{
+    name:'Cuatro puntos.mxproject',
+    async getFile(){return new File([text],this.name);},
+    async requestPermission(options){window.writePermissionMode=options.mode;return 'granted';},
+    async createWritable(){
+     return {async write(data){window.updatedProject=JSON.parse(data);},async close(){},async abort(){}};
+    }
+   }];
+  },savedProject);
+  await projectAction(page,'#open-project-top');
+  await expect(page.locator('#drawing-files')).toContainText('(4)');
+  await projectAction(page,'#save-project-top');
+  await expect.poll(()=>page.evaluate(()=>window.updatedProject?.ui.drawings[0].entities.length)).toBe(4);
+  assert.deepEqual(await page.evaluate(()=>[window.savePickerCalls,window.writePermissionMode]),[0,'readwrite']);
  } finally {
   await browser?.close();
   await app?.close();

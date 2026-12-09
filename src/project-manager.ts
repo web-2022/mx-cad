@@ -8,12 +8,15 @@ import { blockBounds } from './mixed-coordinates';
 import { sheetsOf } from './drawing-spaces';
 import { combineCad } from './project-cad';
 import type { CadDocument } from './vendor/cad/core/types';
-type SaveDestination = {name: string; createWritable(): Promise<{write(data: string): Promise<void>; close(): Promise<void>; abort(): Promise<void>}>};
+type SaveDestination = {name: string; requestPermission?(options:{mode:'readwrite'}):Promise<PermissionState>; createWritable(): Promise<{write(data: string): Promise<void>; close(): Promise<void>; abort(): Promise<void>}>};
 type SavePicker = (options: {
     id: string;
     suggestedName: string;
     types: {description: string; accept: Record<string, string[]>}[];
 }) => Promise<SaveDestination>;
+type OpenDestination = SaveDestination & {getFile():Promise<File>};
+type OpenPicker = (options:{id:string;types:{description:string;accept:Record<string,string[]>}[]})=>Promise<OpenDestination[]>;
+const projectFileTypes=[{description:'Proyecto MX CAD',accept:{'application/json':['.mxproject']}}];
 
 function projectFilename(value: string) {
     const base = value.trim().replace(/\.mxproject$/i, '').trim().replace(/[. ]+$/, '');
@@ -56,6 +59,7 @@ export class ProjectManager {
     private saved = '';
     private projectName = 'proyecto.mxproject';
     private saveDestination?: SaveDestination;
+    private downloadName?: string;
     get activeFileId(){return this.active;}
     measurementSceneContext(){if(!this.composite)return undefined;const entries=this.entries.filter(e=>e.visible&&(this.docs.has(e.id)||this.models.has(e.id))),units=entries.map(e=>{const d=this.docs.get(e.id);return unitKey(d?.header?.$INSUNITS??d?.header?.INSUNITS??d?.units??this.models.get(e.id)?.units)??measurementSettings.assignments[e.id];});const common=units.length&&units.every(u=>u&&u===units[0])?units[0]:undefined;return{id:'scene:'+entries.map(e=>e.id).join(','),unit:common,name:'Vista conjunta · '+(common?unitDefinitions[common].label:'unidades no declaradas o incompatibles'),blocked:!common};}
     private busy = false;
@@ -67,7 +71,7 @@ export class ProjectManager {
         window.addEventListener('mx:draftchange',()=>this.render(false));
         document.getElementById('save-project-top')!.onclick = () => void this.save();
         this.installMenu();
-        document.getElementById('open-project-top')!.onclick = () => document.getElementById('project-input')!.click();
+        document.getElementById('open-project-top')!.onclick = () => void this.openProject();
         (document.getElementById('project-input') as HTMLInputElement).onchange = e => {
             const input = e.target as HTMLInputElement, f = input.files?.[0];
             input.value = '';
@@ -150,7 +154,7 @@ export class ProjectManager {
             e.resources.push(file);
         }
     }
-    reset() { this.saveDestination = undefined; draftStore.files=[];draftStore.activeId=undefined;window.dispatchEvent(new Event('mx:drafts-restored'));
+    reset() { this.saveDestination = undefined; this.downloadName = undefined; draftStore.files=[];draftStore.activeId=undefined;window.dispatchEvent(new Event('mx:drafts-restored'));
         this.entries = []; this.active = undefined; this.selected = undefined; this.composite = false; this.compositeState = null; this.docs.clear(); this.models.clear(); this.infos.clear(); this.render(); }
     async add(files: File[]) {
         if (this.busy)
@@ -368,7 +372,7 @@ export class ProjectManager {
             return await picker?.call(window, {
                 id: 'mx-cad-project',
                 suggestedName,
-                types: [{description:'Proyecto MX CAD', accept:{'application/json':['.mxproject']}}]
+                types: projectFileTypes
             });
         } catch (error) {
             if (!(error instanceof DOMException && error.name === 'SecurityError')) throw error;
@@ -399,15 +403,18 @@ export class ProjectManager {
         try {
             this.render();
             const destination = this.saveDestination ?? await this.pickDestination(this.projectName);
-            const name = destination?.name ?? await this.askDownloadName();
+            if(destination?.requestPermission && await destination.requestPermission({mode:'readwrite'})!=='granted')
+                throw new DOMException('Permiso de escritura rechazado.', 'NotAllowedError');
+            const name = destination?.name ?? this.downloadName ?? await this.askDownloadName();
             if (!name) return;
             this.snapshot();
             const text = await writeProject(this.entries, this.active, this.adapter.light(), this.composite, this.composite ? this.compositeState : null, { measurements:measurementSettings, drawings: draftStore.files, activeDrawing: draftStore.activeId??null, selected: this.selected??null, rightCollapsed: document.querySelector('.shell')!.classList.contains('right-collapsed'), leftCollapsed: document.querySelector('.shell')!.classList.contains('left-collapsed') });
             await this.writeProjectFile(text, name, destination);
             this.projectName = name;
             this.saveDestination = destination;
+            this.downloadName = destination?undefined:name;
             this.saved = this.fingerprint();
-            this.adapter.notice(destination ? 'Proyecto guardado: ' + name : 'Descarga iniciada: ' + name);
+            this.adapter.notice(destination ? 'Proyecto guardado: ' + name : 'Descarga iniciada: ' + name + ' · copia del proyecto');
             return destination ? 'saved' : 'downloaded';
         } catch (error) {
             if (this.saveDestination && error instanceof DOMException &&
@@ -422,7 +429,25 @@ export class ProjectManager {
             this.render();
         }
     }
-    async load(file: File) {
+    private async openProject() {
+        if(this.busy)return;
+        const picker=(window as Window & {showOpenFilePicker?:OpenPicker}).showOpenFilePicker;
+        if(picker){
+            try {
+                const [destination]=await picker.call(window,{id:'mx-cad-project',types:projectFileTypes});
+                if(destination)await this.load(await destination.getFile(),destination);
+                return;
+            }catch(error){
+                if(error instanceof DOMException && error.name==='AbortError')return;
+                if(!(error instanceof DOMException && error.name==='SecurityError')){
+                    this.adapter.notice(String(error),true);
+                    return;
+                }
+            }
+        }
+        document.getElementById('project-input')!.click();
+    }
+    async load(file: File, destination?: SaveDestination) {
         if (this.busy)
             return;
         if (!await this.confirmReplace('Abrir proyecto'))
@@ -466,7 +491,8 @@ export class ProjectManager {
             restoreMeasurementSettings(restoredMeasurements);window.dispatchEvent(new Event('mx:unitschange'));draftStore.files=restoredDrafts;draftStore.activeId=restoredDrafts.find(d=>d.id===p.ui?.activeDrawing)?.id;window.dispatchEvent(new Event('mx:drafts-restored'));
             this.saved = this.fingerprint();
             this.projectName = file.name;
-            this.saveDestination = undefined;
+            this.saveDestination = destination;
+            this.downloadName = undefined;
         }
         catch (error) {
             this.entries = previous.entries;
@@ -583,6 +609,7 @@ export class ProjectManager {
             this.reset();
             this.projectName = name;
             this.saveDestination = destination;
+            this.downloadName = choice!=='temporary'&&!destination?name:undefined;
             this.saved = '';
             if (choice !== 'temporary') {
                 this.adapter.notice(destination ? 'Proyecto creado: ' + name : 'Proyecto creado. Descarga iniciada: ' + name);
@@ -815,8 +842,8 @@ export class ProjectManager {
         document.getElementById('stat-files')!.textContent = String(this.entries.length+draftStore.files.length);
         document.getElementById('file-count')!.textContent = (this.entries.length+draftStore.files.length) + ' archivo(s) en proyecto';
         const saveButton = document.getElementById('save-project-top')!;
-        saveButton.textContent = this.saveDestination ? 'Guardar proyecto' : 'Guardar proyecto…';
-        saveButton.title = this.saveDestination ? 'Actualizar ' + this.saveDestination.name : 'Elegir dónde guardar el proyecto';
+        saveButton.textContent = this.saveDestination || this.downloadName ? 'Guardar proyecto' : 'Guardar proyecto…';
+        saveButton.title = this.saveDestination ? 'Actualizar ' + this.saveDestination.name : this.downloadName ? 'Descargar una copia con el nombre ' + this.downloadName : 'Elegir dónde guardar el proyecto';
         this.adapter.locked?.(this.busy);
     }
     visibleFileNames() { return this.entries.filter(e=>e.visible).map(e=>e.label??e.file.name); }

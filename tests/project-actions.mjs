@@ -5,7 +5,10 @@ export async function projectAction(page, selector) {
 
 export async function downloadProject(page, action, name = 'proyecto') {
  await page.evaluate(() => { Object.defineProperty(window, 'showSaveFilePicker', {configurable:true,value:undefined}); });
+ const button=page.locator('#save-project-top');
+ const needsName=(await button.textContent())?.endsWith('…');
  await action();
+ if(!needsName)return;
  await page.getByLabel('Nombre del archivo', {exact:true}).fill(name);
  await page.locator('#save-project-dialog').getByRole('button', {name:'Descargar',exact:true}).click();
 }
