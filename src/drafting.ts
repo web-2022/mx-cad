@@ -385,6 +385,7 @@ export function installDrafting(adapter:Adapter) {
   cadSelection.clear();
   edit(()=>f.entities.push(entity),()=>{f.entities=f.entities.filter(e=>e!==entity);});
   selected.clear();selected.add(entity);pending=undefined;polygon=[];showProperties();hint();
+  if(isDraftSolid(type)) viewport.dispatchEvent(new CustomEvent('mx:draftsolidcreated',{bubbles:true}));
  }
  function start(type:DraftType) {
   if(!adapter.enabled()||viewport.dataset.projectLocked==='true')return;

@@ -517,6 +517,11 @@ const draftingCadFiles=()=>bim&&'draftCadFiles' in bim
  : documentModel?[{doc:documentModel,name:currentName,visible:draftVisibleCad}]:[];
 installTerrain(draftingCadFiles,openFiles,()=>!controller&&!projectBusy);
 window.addEventListener('mx:draftchange',()=>{if(is3D)view3D?.setDraftSolids(visibleDraftSolids());});
+viewport.addEventListener('mx:draftsolidcreated',()=>{
+  if(bim || selectedSheet)return;
+  // The navigation command also updates its active preset and fits the new solid.
+  el('nav-iso').click();
+});
 installDrafting({
  otherFiles:()=>project.visibleFileNames(),
  selectCad:(p,additive)=>tools?.selectAt(p.x,p.y,additive),

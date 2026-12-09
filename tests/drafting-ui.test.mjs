@@ -107,8 +107,6 @@ test('figures support pasted coordinates, editable dimensions, mouse vertices an
   await dialog.locator('[name=dimension]').fill('20');
   await submit();
   await expect(properties).toContainText('Diámetro: 20');
-  await expect(page.locator('.draft-overlay:not(.draft-aids) radialGradient stop[offset="48%"]')).toHaveAttribute('stop-color','#007FFF');
-  await page.locator('#nav-iso').click();
   const gpu=page.locator('#viewer-3d canvas');
   await expect(gpu).toBeVisible();
   await expect.poll(()=>gpu.evaluate(canvas=>{
@@ -122,6 +120,7 @@ test('figures support pasted coordinates, editable dimensions, mouse vertices an
   })).toBeGreaterThan(10);
   await page.locator('#nav-top').click();
   await expect(gpu).toBeHidden();
+  await expect(page.locator('.draft-overlay:not(.draft-aids) radialGradient stop[offset="48%"]')).toHaveAttribute('stop-color','#007FFF');
   await choose('POLYGON');
   const view = await page.locator('#viewport').boundingBox();
   for (const [x,y] of [[.35,.35],[.6,.35],[.5,.65]]) await page.mouse.click(view.x+view.width*x,view.y+view.height*y);
@@ -182,9 +181,8 @@ test('cube, cylinder and cone render as shaded solids and keep their edited dime
    await dialog.locator('[name=dimension]').fill(String(size));
    if(height)await dialog.locator('[name=height]').fill(String(height));
    await dialog.locator('[type=submit]').click();
+   await expect(page.locator('#viewer-3d canvas')).toBeVisible();
   }
-  await page.locator('#nav-iso').click();
-  await expect(page.locator('#viewer-3d canvas')).toBeVisible();
   await expect.poll(()=>page.evaluate(()=>window.mxCadBenchmark.cad3D()?.metrics.drawCalls)).toBe(3);
   await page.keyboard.press('Escape');
   await page.locator('#tool-select').click();
