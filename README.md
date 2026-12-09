@@ -119,7 +119,9 @@ con el mouse o usa
 pide el lado, el radio, el diámetro o la altura según la figura. Cierra un polígono con
 **clic derecho**, **Enter** o **Cerrar polígono**. Selecciona una figura y usa **Editar coordenadas
 y medidas…** para cambiarla. Las coordenadas se interpretan en las unidades
-de visualización y se guardan en las unidades originales del dibujo. Sin snap se usa
+de visualización y se guardan en las unidades originales del dibujo. Al iniciar
+un trazo se activa **Snap punto** si no has elegido otro modo de captura. Si
+no hay un vértice cercano, el clic coloca el punto libremente. Sin snap se usa
 el plano XY a la elevación indicada. En 3D, Cara requiere una intersección real;
 Puntos y Línea capturan vértices y aristas de la cara triangular bajo el cursor,
 dentro de una tolerancia de pantalla. No se inventa una posición cuando falta

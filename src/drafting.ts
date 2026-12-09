@@ -88,6 +88,22 @@ export function installDrafting(adapter:Adapter) {
  faceButton.onclick=()=>faceButton.setAttribute('aria-pressed',String(faceButton.getAttribute('aria-pressed')!=='true'));
  const buttons={point:pointButton,line:lineButton,face:faceButton};
  const modes=new Set<SnapMode>();
+ let automaticPoint=false;
+ const pressed=(kind:SnapMode)=>buttons[kind].getAttribute('aria-pressed')==='true';
+ function clearAutomaticPoint(){
+  if(!automaticPoint)return;
+  automaticPoint=false;
+  if(pressed('point'))pointButton.click();
+ }
+ function activateDefaultPoint(){
+  if(Object.keys(buttons).some(kind=>pressed(kind as SnapMode)))return;
+  pointButton.click();
+  automaticPoint=pressed('point');
+ }
+ pointButton.addEventListener('click',()=>{automaticPoint=false;});
+ for(const kind of ['line','face'] as const){
+  buttons[kind].addEventListener('click',()=>{if(pressed(kind))clearAutomaticPoint();});
+ }
  for(const kind of Object.keys(buttons) as SnapMode[]){
   const button=buttons[kind];button.title=snapLabels[kind];snapMenu.append(button);
   const sync=()=>{if(button.getAttribute('aria-pressed')==='true')modes.add(kind);else modes.delete(kind);hint();queue();};
@@ -329,10 +345,12 @@ export function installDrafting(adapter:Adapter) {
      if(d<dist){dist=d;point={x:u.x+(v.x-u.x)*t,y:u.y+(v.y-u.y)*t,z:u.z+(v.z-u.z)*t};}
     }
    }
-   point??=adapter.capture(p.x,p.y,kind,z);
+   const candidate=adapter.capture(p.x,p.y,kind,z);
+   const screen=candidate&&adapter.project(candidate);
+   if(candidate&&(!point||screen&&Math.hypot(screen.x-p.x,screen.y-p.y)<dist))point=candidate;
    if(point)return {point,kind};
   }
-  const point=!modes.size?adapter.capture(p.x,p.y,'none',z):undefined;
+  const point=!modes.has('line')&&!modes.has('face')?adapter.capture(p.x,p.y,'none',z):undefined;
   return point?{point,kind:undefined}:undefined;
  }
  function draw() {
@@ -371,7 +389,7 @@ export function installDrafting(adapter:Adapter) {
   }
   if(hit.kind){
    const x=q.x-bounds.left,y=q.y-bounds.top;
-   if(hit.kind==='point')element(overlay,'rect',{x:x-5,y:y-5,width:10,height:10,fill:'none',stroke:'#69f5b6'});
+   if(hit.kind==='point')element(overlay,'rect',{x:x-5,y:y-5,width:10,height:10,fill:'none',stroke:'#9a480b','stroke-width':2,'data-snap-marker':'point'});
    else if(hit.kind==='line')element(overlay,'path',{d:`M${x-6},${y} L${x},${y-6} L${x+6},${y} L${x},${y+6} Z`,fill:'none',stroke:'#69f5b6'});
    else element(overlay,'circle',{cx:x,cy:y,r:8,fill:'none',stroke:'#69f5b6'});
    command().textContent+=` · ${snapLabels[hit.kind]} · X ${measurementNumber(hit.point.x,1,false)} · Y ${measurementNumber(hit.point.y,1,false)} · Z ${measurementNumber(hit.point.z,1,false)} ${displayUnit()}`;
@@ -390,6 +408,7 @@ export function installDrafting(adapter:Adapter) {
  function start(type:DraftType) {
   if(!adapter.enabled()||viewport.dataset.projectLocked==='true')return;
   const f=ensure(),code=measurementUnitCode();if(f.units&&code&&f.units!==code){byId('notice').textContent='Las unidades del archivo de dibujo no coinciden con las de la escena. Crea un archivo de dibujo con las unidades de la escena o consulta los archivos individualmente; no se han escalado coordenadas.';byId('notice').hidden=false;return;}byId('tool-select').click();mode=type;pending=undefined;polygon=[];cursor=undefined;
+  activateDefaultPoint();
   viewport.classList.add('drafting-mode');hint();changed();byId<HTMLDetailsElement>('draw-menu').open=false;
  }
  byId('draft-elevation').oninput=()=>{try{planeSource=inputToSource(Number(byId<HTMLInputElement>('draft-elevation').value)||0);}catch{command().textContent='Asigna las unidades del archivo antes de convertir la elevación.';}hint();queue();};
@@ -605,6 +624,7 @@ export function installDrafting(adapter:Adapter) {
  viewport.addEventListener('pointerleave',()=>{cursor=undefined;down=undefined;queue();});
  viewport.addEventListener('pointercancel',()=>{down=undefined;queue();});
  function stop() {
+  clearAutomaticPoint();
   mode='select';pending=undefined;polygon=[];cursor=undefined;down=undefined;dirty=true;hint();
   viewport.classList.remove('drafting-mode');queue();
  }
@@ -612,7 +632,10 @@ export function installDrafting(adapter:Adapter) {
   if(e.key==='Enter'&&mode==='POLYGON'&&polygon.length>=3&&!document.querySelector('dialog[open]')&&!(e.target instanceof HTMLElement&&e.target.closest('input,textarea,button,summary,select'))){e.preventDefault();finishPolygon();}
   if(e.key==='Escape'&&!dialog.open&&!exportDialog.open){stop();selected.clear();cadSelection.clear();showProperties();}
  });
- viewport.addEventListener('mx:cadmode',stop);
+ viewport.addEventListener('mx:cadmode',()=>{
+  stop();
+  if(['tool-line','tool-polygon'].some(id=>byId(id).getAttribute('aria-pressed')==='true'))activateDefaultPoint();
+ });
  viewport.addEventListener('mx:axes',queue);viewport.addEventListener('wheel',queue);
  new ResizeObserver(queue).observe(viewport);
  new MutationObserver(queue).observe(viewport,{attributes:true,attributeFilter:['data-project-locked','data-view3d','class']});
