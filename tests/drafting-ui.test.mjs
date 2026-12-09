@@ -113,6 +113,14 @@ test('figures support pasted coordinates, editable dimensions, mouse vertices an
   await page.mouse.click(view.x+view.width*.65,view.y+view.height*.65,{button:'right'});
   await expect(properties).toContainText('Área en XY:');
   await expect(page.locator('#drawing-files')).toContainText('(4)');
+  await page.keyboard.press('Escape');
+  const selection = page.locator('.draft-aids polyline[stroke="#d00000"]');
+  await expect(selection).toHaveCount(0);
+  await page.mouse.click(view.x+view.width*.475,view.y+view.height*.35);
+  await expect(selection).toHaveCount(1);
+  await expect(page.locator('.draft-overlay:not(.draft-aids) polyline[stroke="#007FFF"]').last()).toBeVisible();
+  await page.keyboard.press('Escape');
+  await expect(selection).toHaveCount(0);
   const raw=await downloadText(app,page,'#save-project-top','figuras.mxproject');
   const project=JSON.parse(raw);
   const [polygon,circle,sphere,mousePolygon]=project.ui.drawings[0].entities;

@@ -289,7 +289,11 @@ export function installDrafting(adapter:Adapter) {
   const bounds=updateProjection();overlay.replaceChildren();
   if(!adapter.enabled())return;
   if(mode==='select'){
-   for(const item of projected)if(selected.has(item.entity))drawShape(overlay,item.points,bounds,'#ffff00',(item.entity.markerSize??8)+3);
+   for (const item of projected) {
+    if (!selected.has(item.entity)) continue;
+    const highlight = item.entity.type === 'POLYGON' ? '#d00000' : '#ffff00';
+    drawShape(overlay,item.points,bounds,highlight,(item.entity.markerSize??8)+3);
+   }
    for(const shape of [...cadSelection.values()].flat()){
     const points=shape.points.map(adapter.project);
     if(!points.every(p=>p!==undefined))continue;
