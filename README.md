@@ -115,7 +115,7 @@ En **Dibujar** puedes crear puntos, líneas, polígonos, rectángulos, cuadrados
 circunferencias y esferas alámbricas. Marca los puntos con el mouse o usa
 **Ingresar coordenadas…** para escribir o pegar filas X/Y/Z. El formulario
 pide el lado, el radio o el diámetro según la figura. Cierra un polígono con
-**Enter** o **Cerrar polígono**. Selecciona una figura y usa **Editar coordenadas
+**clic derecho**, **Enter** o **Cerrar polígono**. Selecciona una figura y usa **Editar coordenadas
 y medidas…** para cambiarla. Las coordenadas se interpretan en las unidades
 de visualización y se guardan en las unidades originales del dibujo. Sin snap se usa
 el plano XY a la elevación indicada. En 3D, Cara requiere una intersección real;

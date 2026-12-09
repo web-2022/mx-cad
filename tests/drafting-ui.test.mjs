@@ -88,6 +88,7 @@ test('figures support pasted coordinates, editable dimensions, mouse vertices an
   await dialog.locator('textarea').fill('1,5\t2\t3\n7\t2\t3\n4\t8\t3');
   await submit();
   await expect(properties.getByRole('heading')).toHaveText('Polígono');
+  await expect(properties).toContainText(/Área en XY: 16[.,]500/);
   await choose('CIRCLE');
   await openCoordinates();
   await dialog.locator('textarea').fill('3;4;5');
@@ -109,7 +110,8 @@ test('figures support pasted coordinates, editable dimensions, mouse vertices an
   await choose('POLYGON');
   const view = await page.locator('#viewport').boundingBox();
   for (const [x,y] of [[.35,.35],[.6,.35],[.5,.65]]) await page.mouse.click(view.x+view.width*x,view.y+view.height*y);
-  await page.keyboard.press('Enter');
+  await page.mouse.click(view.x+view.width*.65,view.y+view.height*.65,{button:'right'});
+  await expect(properties).toContainText('Área en XY:');
   await expect(page.locator('#drawing-files')).toContainText('(4)');
   const raw=await downloadText(app,page,'#save-project-top','figuras.mxproject');
   const project=JSON.parse(raw);
@@ -124,6 +126,7 @@ test('figures support pasted coordinates, editable dimensions, mouse vertices an
   await page.locator('#drawing-files button').first().click();
   const dxf=await downloadText(app,page,'#draft-file-download','figuras.dxf');
   assert.match(dxf,/0\nCIRCLE\n[\s\S]*?40\n12\n/);
+  assert.equal((dxf.match(/\nAcDbPolyline\n90\n3\n70\n1\n/g)??[]).length,2);
  } finally {
   await browser?.close();
   await app?.close();

@@ -1,6 +1,6 @@
 import {measurementNumber,measurementValue,displayUnit,inputToSource,measurementFactor,measurementUnitCode,measurementSource,unitKey,unitDefinitions} from './measurement-units';
 import type {CadEntity} from './vendor/cad/core/types';
-import {defaultDrawingColor, draftLabels, draftPaths, draftSize, validateDraftGeometry, draftStore, draftSource, writeScopeDxf, lineweights, type DraftType, type DraftFile, type DraftPoint, type DraftEntity, type DxfSource} from './drafting-data';
+import {defaultDrawingColor, draftLabels, draftPaths, draftSize, draftPolygonArea, validateDraftGeometry, draftStore, draftSource, writeScopeDxf, lineweights, type DraftType, type DraftFile, type DraftPoint, type DraftEntity, type DxfSource} from './drafting-data';
 
 type ScreenPoint = {x:number; y:number};
 type SnapMode = 'point' | 'line' | 'face';
@@ -103,7 +103,7 @@ export function installDrafting(adapter:Adapter) {
  const hint=()=>{
   finishButton.hidden=mode!=='POLYGON'||polygon.length<3;
   if(mode==='select')return;
-  const step=mode==='POLYGON' ? `Vértice ${polygon.length+1} · Enter cierra la figura`
+  const step=mode==='POLYGON' ? `Vértice ${polygon.length+1} · Clic derecho o Enter para cerrar`
    : mode==='POINT' ? 'Marca el punto'
    : pending ? 'Marca el extremo o el borde' : 'Marca el inicio o el centro';
   command().textContent=`${draftLabels[mode]} · ${step} · ${active()?.name??'Archivo de dibujo nuevo'} · ${modes.size?[...modes].map(k=>snapLabels[k]).join(', '):`Plano XY, Z = ${elevation()}`} · Esc cancela`;
@@ -207,6 +207,7 @@ export function installDrafting(adapter:Adapter) {
    const pre=document.createElement('pre');
    pre.textContent='Unidades de visualización: '+displayUnit()+'\n'+entity.points.map((p,i)=>`${i+1}: Este ${measurementNumber(p.x,1,false)}\nNorte ${measurementNumber(p.y,1,false)}\nElevación ${measurementNumber(p.z,1,false)}`).join('\n\n');
    if(entity.type==='LINE'){const[a,b]=entity.points;pre.textContent+=`\nLongitud 3D: ${measurementValue(Math.hypot(b.x-a.x,b.y-a.y,b.z-a.z))}`;}
+   if (entity.type==='POLYGON') pre.textContent+=`\nÁrea en XY: ${measurementValue(draftPolygonArea(entity.points),2)}`;
    if (dimensionLabel[entity.type]) pre.textContent+=`\n${dimensionLabel[entity.type]}: ${measurementValue(draftSize(entity.type,entity.points))}`;
    const editCoordinates=document.createElement('button');
    editCoordinates.textContent='Editar coordenadas y medidas…';
@@ -431,6 +432,16 @@ export function installDrafting(adapter:Adapter) {
   queue();
  }
  finishButton.onclick=finishPolygon;
+ viewport.addEventListener('contextmenu', event => {
+  if (mode!=='POLYGON'||!adapter.enabled()||viewport.dataset.projectLocked==='true') return;
+  event.preventDefault();
+  event.stopImmediatePropagation();
+  if (polygon.length<3) {
+   command().textContent='Marca al menos tres vértices antes de cerrar el polígono.';
+   return;
+  }
+  finishPolygon();
+ },true);
  byId('draft-cancel').onclick=()=>dialog.close();
  window.addEventListener('mx:unitschange',()=>{const f=active();if(f&&measurementSource().sourceId==='drawing:'+f.id&&!f.units)f.units=measurementUnitCode();byId<HTMLInputElement>('draft-elevation').value=String(planeSource*(measurementFactor()??1));showProperties();hint();queue();});
  function download(files:DxfSource[],name:string) {

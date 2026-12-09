@@ -16,16 +16,22 @@ export function validateDraftGeometry(type: DraftType, points: DraftPoint[]) {
   if (a.x===b.x && a.y===b.y && a.z===b.z) throw Error('Los extremos deben ser distintos.');
  } else if (type === 'POLYGON') {
   if (new Set(points.map(p=>`${p.x},${p.y}`)).size !== count) throw Error('Cada vértice debe tener una posición XY distinta.');
-  const area = points.reduce((sum,p,i)=>{
-   const next=points[(i+1)%count];
-   return sum+(p.x-a.x)*(next.y-a.y)-(p.y-a.y)*(next.x-a.x);
-  },0);
+  const area = draftPolygonArea(points);
   if (!Number.isFinite(area) || area===0) throw Error('El polígono debe encerrar un área en XY.');
  } else if (type === 'RECTANGLE') {
   if (a.x===b.x || a.y===b.y) throw Error('El rectángulo necesita ancho y alto mayores que cero.');
  } else if (draftSize(type,points)<=0 || !Number.isFinite(draftSize(type,points))) {
   throw Error('La dimensión debe ser un número mayor que cero.');
  }
+}
+
+export function draftPolygonArea(points: DraftPoint[]) {
+ const origin = points[0];
+ if (!origin) return 0;
+ return Math.abs(points.reduce((sum, point, index) => {
+  const next = points[(index + 1) % points.length];
+  return sum + (point.x - origin.x) * (next.y - origin.y) - (point.y - origin.y) * (next.x - origin.x);
+ }, 0)) / 2;
 }
 
 export function draftSize(type: DraftType, [a,b]: DraftPoint[]) {
@@ -69,7 +75,7 @@ export const draftStore = { files: [] as DraftFile[], activeId: undefined as str
 export const lineweights = [0,5,9,13,15,18,20,25,30,35,40,50,53,60,70,80,90,100,106,120,140,158,200,211];
 
 export type DxfEntity = {
- type:'POINT'|'LINE'|'3DFACE'|'INSERT'|'CIRCLE'; radius?:number; points:DraftPoint[]; layer:string; color?:number; aci?:number;
+ type:'POINT'|'LINE'|'3DFACE'|'INSERT'|'CIRCLE'|'LWPOLYLINE'|'POLYLINE'; radius?:number; points:DraftPoint[]; layer:string; color?:number; aci?:number;
  lineweight?:number; layerColor?:number; layerAci?:number; layerWeight?:number;
  block?:string; rotation?:number; scale?:{x:number;y:number;z?:number};
  thickness?:number; extrusion?:{x:number;y:number;z?:number};
@@ -82,6 +88,10 @@ export function draftSource(file:DraftFile): DxfSource {
   const style = {layer:'MX_DIBUJO',color:parseInt((entity.color??'#ffbf35').slice(1),16),lineweight:entity.type==='POINT'?undefined:entity.lineweight??25};
   if (entity.type==='POINT') return [{type:'POINT',points:entity.points,...style}];
   if (entity.type==='CIRCLE') return [{type:'CIRCLE',points:[entity.points[0]],radius:draftSize(entity.type,entity.points),...style}];
+  if (entity.type==='POLYGON') {
+   const flat = entity.points.every(point=>point.z===entity.points[0].z);
+   return [{type:flat?'LWPOLYLINE':'POLYLINE',points:entity.points,...style}];
+  }
   return draftPaths(entity.type,entity.points).flatMap(path=>path.slice(1).map((end,i)=>({type:'LINE',points:[path[i],end],...style})));
  });
  return {id:file.id,name:file.name,units:file.units??0,entities};
@@ -126,6 +136,20 @@ export function writeScopeDxf(sources:DxfSource[]) {
   if(entity.aci!==undefined)out.push(62,entity.aci);
   if(entity.color!==undefined)out.push(420,entity.color);
   if(entity.lineweight!==undefined)out.push(370,entity.lineweight);
+  if (entity.type==='LWPOLYLINE') {
+   out.push(8,name,100,'AcDbPolyline',90,entity.points.length,70,1,38,entity.points[0].z);
+   for (const point of entity.points) out.push(10,point.x,20,point.y);
+   return;
+  }
+  if (entity.type==='POLYLINE') {
+   out.push(8,name,100,'AcDb3dPolyline',66,1,10,0,20,0,30,0,70,9);
+   for (const point of entity.points) {
+    out.push(0,'VERTEX',100,'AcDbEntity',8,name,100,'AcDbVertex',100,'AcDb3dPolylineVertex',
+     10,point.x,20,point.y,30,point.z,70,32);
+   }
+   out.push(0,'SEQEND',100,'AcDbEntity',8,name);
+   return;
+  }
   out.push(8,name,100,entity.type==='POINT'?'AcDbPoint':entity.type==='LINE'?'AcDbLine':entity.type==='INSERT'?'AcDbBlockReference':entity.type==='CIRCLE'?'AcDbCircle':'AcDbFace');
   if(entity.block)out.push(2,blockNames.get(source)!.get(entity.block)!);
   const points=entity.type==='3DFACE'&&entity.points.length===3?[...entity.points,entity.points[2]]:entity.points;
