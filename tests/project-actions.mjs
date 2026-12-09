@@ -9,3 +9,12 @@ export async function downloadProject(page, action, name = 'proyecto') {
  await page.getByLabel('Nombre del archivo', {exact:true}).fill(name);
  await page.locator('#save-project-dialog').getByRole('button', {name:'Descargar',exact:true}).click();
 }
+
+export async function createTemporaryProject(page) {
+ await projectAction(page, '#clear');
+ const discard = page.locator('#new-project-dialog[open] [data-new=discard]');
+ const create = page.locator('#create-project-dialog[open] #create-temporary-project');
+ await discard.or(create).waitFor();
+ if (await discard.isVisible()) await discard.click();
+ await create.click();
+}

@@ -15,6 +15,11 @@ type SavePicker = (options: {
     types: {description: string; accept: Record<string, string[]>}[];
 }) => Promise<SaveDestination>;
 
+function projectFilename(value: string) {
+    const base = value.trim().replace(/\.mxproject$/i, '').trim().replace(/[. ]+$/, '');
+    return base && !/[<>:"/\\|?*\x00-\x1f]/.test(base) ? base + '.mxproject' : undefined;
+}
+
 interface Adapter {
     locked?(busy:boolean):void;
     open(file: File, companions: File[], state: any): Promise<boolean>;
@@ -344,65 +349,66 @@ export class ProjectManager {
             document.getElementById('cancel-project-save')!.onclick = () => dialog.close();
             form.onsubmit = event => {
                 event.preventDefault();
-                const base = input.value.trim().replace(/\.mxproject$/i, '').trim().replace(/[. ]+$/, '');
-                if (!base || /[<>:"/\\|?*\x00-\x1f]/.test(base)) {
+                name = projectFilename(input.value);
+                if (!name) {
                     input.setCustomValidity('Escribe un nombre válido para el archivo.');
                     input.reportValidity();
                     return;
                 }
-                name = base + '.mxproject';
                 dialog.close();
             };
             dialog.showModal();
             input.select();
         });
     }
+    private async pickDestination(suggestedName: string) {
+        const picker = (window as Window & {showSaveFilePicker?: SavePicker}).showSaveFilePicker;
+        try {
+            return await picker?.call(window, {
+                id: 'mx-cad-project',
+                suggestedName,
+                types: [{description:'Proyecto MX CAD', accept:{'application/json':['.mxproject']}}]
+            });
+        } catch (error) {
+            if (!(error instanceof DOMException && error.name === 'SecurityError')) throw error;
+        }
+    }
+    private async writeProjectFile(text: string, name: string, destination?: SaveDestination) {
+        if (destination) {
+            const writer = await destination.createWritable();
+            try {
+                await writer.write(text);
+                await writer.close();
+            } catch (error) {
+                await writer.abort().catch(() => {});
+                throw error;
+            }
+            return;
+        }
+        const url = URL.createObjectURL(new Blob([text], {type:'application/json'}));
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = name;
+        link.click();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+    }
     private async save(): Promise<'saved' | 'downloaded' | undefined> {
         if (this.busy || !this.hasContent) return;
         this.busy = true;
         try {
             this.render();
-            const pick = (window as Window & {showSaveFilePicker?: SavePicker}).showSaveFilePicker;
-            let destination: SaveDestination | undefined;
-            if (pick) {
-                try {
-                    destination = await pick.call(window, {
-                        id: 'mx-cad-project',
-                        suggestedName: this.projectName,
-                        types: [{description:'Proyecto MX CAD', accept:{'application/json':['.mxproject']}}]
-                    });
-                } catch (error) {
-                    if (error instanceof DOMException && error.name === 'AbortError') return;
-                    if (!(error instanceof DOMException && error.name === 'SecurityError')) throw error;
-                }
-            }
+            const destination = await this.pickDestination(this.projectName);
             const name = destination?.name ?? await this.askDownloadName();
             if (!name) return;
             this.snapshot();
             const text = await writeProject(this.entries, this.active, this.adapter.light(), this.composite, this.composite ? this.compositeState : null, { measurements:measurementSettings, drawings: draftStore.files, activeDrawing: draftStore.activeId??null, selected: this.selected??null, rightCollapsed: document.querySelector('.shell')!.classList.contains('right-collapsed'), leftCollapsed: document.querySelector('.shell')!.classList.contains('left-collapsed') });
-            if (destination) {
-                const writer = await destination.createWritable();
-                try {
-                    await writer.write(text);
-                    await writer.close();
-                } catch (error) {
-                    await writer.abort().catch(() => {});
-                    throw error;
-                }
-            } else {
-                const url = URL.createObjectURL(new Blob([text], {type:'application/json'}));
-                const link = document.createElement('a');
-                link.href = url;
-                link.download = name;
-                link.click();
-                setTimeout(() => URL.revokeObjectURL(url), 1000);
-            }
+            await this.writeProjectFile(text, name, destination);
             this.projectName = name;
             this.saved = this.fingerprint();
             this.adapter.notice(destination ? 'Proyecto guardado: ' + name : 'Descarga iniciada: ' + name);
             return destination ? 'saved' : 'downloaded';
         } catch (error) {
-            this.adapter.notice(String(error), true);
+            if (!(error instanceof DOMException && error.name === 'AbortError')) this.adapter.notice(String(error), true);
         } finally {
             this.busy = false;
             this.render();
@@ -522,13 +528,61 @@ export class ProjectManager {
         this.saved = previousSave;
         return false;
     }
+    private askNewProject() {
+        const dialog = document.getElementById('create-project-dialog') as HTMLDialogElement;
+        const form = dialog.querySelector('form')!;
+        const input = document.getElementById('new-project-name') as HTMLInputElement;
+        input.value = '';
+        input.setCustomValidity('');
+        input.oninput = () => input.setCustomValidity('');
+        return new Promise<{name: string} | 'temporary' | undefined>(resolve => {
+            const finish = (choice?: {name: string} | 'temporary') => {
+                dialog.close();
+                resolve(choice);
+            };
+            dialog.oncancel = () => resolve(undefined);
+            document.getElementById('cancel-create-project')!.onclick = () => finish();
+            document.getElementById('create-temporary-project')!.onclick = () => finish('temporary');
+            form.onsubmit = event => {
+                event.preventDefault();
+                const name = projectFilename(input.value);
+                if (name) finish({name});
+                else {
+                    input.setCustomValidity('Escribe un nombre válido para el archivo.');
+                    input.reportValidity();
+                }
+            };
+            dialog.showModal();
+        });
+    }
     async newProject() {
-        if (this.busy || !await this.confirmReplace('Nuevo proyecto'))
-            return;
-        this.adapter.clear();
-        this.reset();
-        this.saved = '';
-        this.projectName = 'proyecto.mxproject';
+        if (this.busy || !await this.confirmReplace('Nuevo proyecto')) return;
+        const choice = await this.askNewProject();
+        if (!choice) return;
+        this.busy = true;
+        this.render();
+        try {
+            let name = 'proyecto.mxproject';
+            let destination: SaveDestination | undefined;
+            if (choice !== 'temporary') {
+                destination = await this.pickDestination(choice.name);
+                name = destination?.name ?? choice.name;
+                const text = await writeProject([], undefined, this.adapter.light());
+                await this.writeProjectFile(text, name, destination);
+            }
+            this.adapter.clear();
+            this.reset();
+            this.projectName = name;
+            this.saved = '';
+            if (choice !== 'temporary') {
+                this.adapter.notice(destination ? 'Proyecto creado: ' + name : 'Proyecto creado. Descarga iniciada: ' + name);
+            }
+        } catch (error) {
+            if (!(error instanceof DOMException && error.name === 'AbortError')) this.adapter.notice(String(error), true);
+        } finally {
+            this.busy = false;
+            this.render();
+        }
     }
     private inspect(e: ProjectEntry) { this.adapter.inspect?.(); this.selected = e.id; document.querySelector('.shell')!.classList.add('has-selection', 'has-project-selection'); this.render(false); }
     render(rebuildTree = true) {

@@ -316,8 +316,8 @@ button:disabled{opacity:.35;cursor:default}
 #project-actions:not([hidden]){display:flex;flex-direction:column;gap:3px}
 #project-actions button{text-align:left;white-space:nowrap}
 #project-actions button:focus-visible,#project-trigger:focus-visible{outline:2px solid var(--icon);outline-offset:2px}
-#save-project-dialog label{display:block}
-#save-project-dialog input{box-sizing:border-box;width:100%;margin:8px 0}
+:is(#save-project-dialog,#create-project-dialog) label{display:block}
+:is(#save-project-dialog,#create-project-dialog) input{box-sizing:border-box;width:100%;margin:8px 0}
 
 /* Drawing background can still be selected independently of the light interface. */
 .shell:not(.light-view) .viewport{background-color:#111d31;background-image:radial-gradient(#36445d 1px,transparent 1px)}

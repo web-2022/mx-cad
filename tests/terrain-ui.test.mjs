@@ -1,4 +1,4 @@
-import {projectAction,downloadProject} from './project-actions.mjs';
+import {createTemporaryProject,projectAction,downloadProject} from './project-actions.mjs';
 import fs from 'node:fs/promises';import path from 'node:path';
 import {test} from 'node:test';import assert from 'node:assert/strict';import {_electron as electron,chromium,expect} from '@playwright/test';
 function fixture(){const out=[0,'SECTION',2,'HEADER',9,'$INSUNITS',70,6,0,'ENDSEC',0,'SECTION',2,'ENTITIES'];for(const y of [0,10,20])out.push(0,'LINE',8,'CONTOUR',10,350000,20,8400000+y,30,4500+y,11,350010,21,8400000+y,31,4500+y);out.push(0,'ENDSEC',0,'EOF');return Buffer.from(out.join('\n')+'\n');}
@@ -6,7 +6,7 @@ test('contours generate an additional shaded surface without replacing the sourc
 await fs.mkdir('test-results',{recursive:true});const target=path.resolve('test-results/terrain.mxproject');
 if(browser){const download=page.waitForEvent('download');await downloadProject(page, () => projectAction(page, '#save-project-top'));await (await download).saveAs(target);}else{await app.evaluate(({session},target)=>{global.__terrainSaved=false;session.defaultSession.once('will-download',(_e,item)=>{item.setSavePath(target);item.once('done',(_e,state)=>global.__terrainSaved=state==='completed');});},target);await downloadProject(page, () => projectAction(page, '#save-project-top'));await expect.poll(()=>app.evaluate(()=>global.__terrainSaved)).toBe(true);}
 const manifest=JSON.parse(await fs.readFile(target,'utf8'));assert.equal(manifest.entries.length,2);
-await projectAction(page, '#clear');if(await page.locator('#new-project-dialog').isVisible())await page.locator('[data-new=discard]').click();await page.locator('#project-input').setInputFiles(target);await expect.poll(()=>page.evaluate(()=>window.mxCadBenchmark.cad3D()?.metrics.triangles)).toBe(4);await expect(page.locator('#project-tree')).toContainText('superficie-contours.dxf');assert.deepEqual(errors,[]);}finally{await browser?.close();await app?.close();}});
+await createTemporaryProject(page);await page.locator('#project-input').setInputFiles(target);await expect.poll(()=>page.evaluate(()=>window.mxCadBenchmark.cad3D()?.metrics.triangles)).toBe(4);await expect(page.locator('#project-tree')).toContainText('superficie-contours.dxf');assert.deepEqual(errors,[]);}finally{await browser?.close();await app?.close();}});
 test('explicit crop bounds and tolerance travel through the worker and preserve source lines',{timeout:90000},async()=>{
  const browser=process.env.MX_BLOCK_BROWSER?await chromium.launch({executablePath:process.env.MX_BLOCK_BROWSER,headless:true,args:['--no-sandbox','--enable-unsafe-swiftshader','--disable-dev-shm-usage']}):undefined;
  const app=browser?undefined:await electron.launch({args:['.','--enable-unsafe-swiftshader'],env:{...process.env,MX_CAD_TEST:'1',MX_CAD_BENCHMARK:'1'}});
