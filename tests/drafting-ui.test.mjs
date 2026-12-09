@@ -162,3 +162,46 @@ test('figures support pasted coordinates, editable dimensions, mouse vertices an
   await app?.close();
  }
 });
+
+test('cube, cylinder and cone render as shaded solids and keep their edited dimensions', {timeout:90000}, async () => {
+ const browser = process.env.MX_BLOCK_BROWSER ? await chromium.launch({
+  executablePath:process.env.MX_BLOCK_BROWSER,args:['--no-sandbox','--enable-unsafe-swiftshader']
+ }) : undefined;
+ const app = browser ? undefined : await electron.launch({args:['.','--enable-unsafe-swiftshader'],env:{...process.env,MX_CAD_TEST:'1',MX_CAD_BENCHMARK:'1'}});
+ try {
+  const page = browser ? await browser.newPage({viewport:{width:1500,height:950}}) : await app.firstWindow();
+  if(browser) await page.goto((process.env.MX_DWG_URL ?? 'http://127.0.0.1:4173/')+'?benchmark=1');
+  const dialog=page.locator('#draft-coordinates');
+  for(const [type,x,size,height] of [['CUBE',-30,12,0],['CYLINDER',0,6,14],['CONE',30,7,18]]){
+   await page.locator('#draw-menu').hover();
+   await page.locator(`[data-draft-shape="${type}"]`).click();
+   await page.locator('#draw-menu').hover();
+   await page.locator('#draw-coordinates').click();
+   await dialog.locator('[name=x0]').fill(String(x));
+   await dialog.locator('[name=y0]').fill('0');
+   await dialog.locator('[name=dimension]').fill(String(size));
+   if(height)await dialog.locator('[name=height]').fill(String(height));
+   await dialog.locator('[type=submit]').click();
+  }
+  await page.locator('#nav-iso').click();
+  await expect(page.locator('#viewer-3d canvas')).toBeVisible();
+  await expect.poll(()=>page.evaluate(()=>window.mxCadBenchmark.cad3D()?.metrics.drawCalls)).toBe(3);
+  await page.keyboard.press('Escape');
+  await page.locator('#tool-select').click();
+  const center=await page.evaluate(()=>window.mxCadBenchmark.cad3D().draftProject({x:0,y:0,z:7}));
+  await page.mouse.click(center.x,center.y);
+  const properties=page.locator('#draft-properties');
+  await expect(properties.getByRole('heading')).toHaveText('Cilindro');
+  await properties.getByRole('button',{name:'Editar coordenadas y medidas…'}).click();
+  await expect(dialog.locator('[name=height]')).toHaveValue('14');
+  await dialog.locator('[name=height]').fill('20');
+  await dialog.locator('[type=submit]').click();
+  await expect(properties).toContainText('Altura: 20');
+  const data=JSON.parse(await downloadText(app,page,'#save-project-top','solidos.mxproject'));
+  assert.deepEqual(data.ui.drawings[0].entities.map(entity=>entity.type),['CUBE','CYLINDER','CONE']);
+  assert.equal(data.ui.drawings[0].entities[1].points[1].z,20);
+ }finally{
+  await browser?.close();
+  await app?.close();
+ }
+});

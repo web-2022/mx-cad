@@ -1,8 +1,15 @@
 export const defaultDrawingColor = '#007FFF';
 
 export type DraftPoint={x:number;y:number;z:number};
-export const draftLabels = {POINT:'Punto',LINE:'Línea',POLYGON:'Polígono',RECTANGLE:'Rectángulo',SQUARE:'Cuadrado',CIRCLE:'Circunferencia',SPHERE:'Esfera'};
+export const draftLabels = {POINT:'Punto',LINE:'Línea',POLYGON:'Polígono',RECTANGLE:'Rectángulo',SQUARE:'Cuadrado',CIRCLE:'Circunferencia',SPHERE:'Esfera',CUBE:'Cubo',CYLINDER:'Cilindro',CONE:'Cono'};
 export type DraftType = keyof typeof draftLabels;
+export type SolidType = 'SPHERE' | 'CUBE' | 'CYLINDER' | 'CONE';
+export function isRoundSolid(type: DraftType): type is 'CYLINDER' | 'CONE' {
+ return type==='CYLINDER'||type==='CONE';
+}
+export function isDraftSolid(type: DraftType): type is SolidType {
+ return type==='SPHERE'||type==='CUBE'||isRoundSolid(type);
+}
 export type DraftEntity={id:string;type:DraftType;points:DraftPoint[];color?:string;lineweight?:number;markerSize?:number};
 export type DraftFile={id:string;name:string;visible:boolean;entities:DraftEntity[];units?:number};
 export function validateDraftGeometry(type: DraftType, points: DraftPoint[]) {
@@ -23,6 +30,7 @@ export function validateDraftGeometry(type: DraftType, points: DraftPoint[]) {
  } else if (draftSize(type,points)<=0 || !Number.isFinite(draftSize(type,points))) {
   throw Error('La dimensión debe ser un número mayor que cero.');
  }
+ if (isRoundSolid(type) && !(Number.isFinite(b.z-a.z)&&b.z>a.z)) throw Error('La altura debe ser un número mayor que cero.');
 }
 
 export function draftPolygonArea(points: DraftPoint[]) {
@@ -35,7 +43,7 @@ export function draftPolygonArea(points: DraftPoint[]) {
 }
 
 export function draftSize(type: DraftType, [a,b]: DraftPoint[]) {
- return type==='SQUARE' ? Math.max(Math.abs(b.x-a.x),Math.abs(b.y-a.y))
+ return type==='SQUARE'||type==='CUBE' ? Math.max(Math.abs(b.x-a.x),Math.abs(b.y-a.y))
   : type==='SPHERE' ? Math.hypot(b.x-a.x,b.y-a.y,b.z-a.z)*2
   : Math.hypot(b.x-a.x,b.y-a.y);
 }
@@ -44,11 +52,14 @@ export function draftPaths(type: DraftType, points: DraftPoint[]): DraftPoint[][
  if (type==='POLYGON') return [[...points,points[0]]];
  if (type==='POINT' || type==='LINE') return [points];
  const [a,b]=points;
- if (type==='RECTANGLE' || type==='SQUARE') {
-  const side = type==='SQUARE' ? draftSize(type,points) : 0;
+ if (type==='RECTANGLE' || type==='SQUARE' || type==='CUBE') {
+  const side = type!=='RECTANGLE' ? draftSize(type,points) : 0;
   const x = side ? a.x + (Math.sign(b.x-a.x)||1)*side : b.x;
   const y = side ? a.y + (Math.sign(b.y-a.y)||1)*side : b.y;
-  return [[a,{x,y:a.y,z:a.z},{x,y,z:a.z},{x:a.x,y,z:a.z},a]];
+  const base=[a,{x,y:a.y,z:a.z},{x,y,z:a.z},{x:a.x,y,z:a.z},a];
+  if(type!=='CUBE')return [base];
+  const top=base.map(point=>({...point,z:point.z+side}));
+  return [base,top,...base.slice(0,4).map((point,i)=>[point,top[i]])];
  }
  const radius = draftSize(type,points)/(type==='SPHERE'?2:1);
  const ring = (axes: 'XY' | 'XZ' | 'YZ') => {
@@ -58,6 +69,12 @@ export function draftPaths(type: DraftType, points: DraftPoint[]): DraftPoint[][
   });
   return [...vertices,vertices[0]];
  };
+ if(isRoundSolid(type)){
+  const base=ring('XY');
+  const top=base.map(p=>type==='CYLINDER'?{...p,z:b.z}:{x:a.x,y:a.y,z:b.z});
+  const edges=[0,16,32,48].map(i=>[base[i],top[i]]);
+  return type==='CYLINDER'?[base,top,...edges]:[base,...edges];
+ }
  return type==='SPHERE' ? [ring('XY'),ring('XZ'),ring('YZ')] : [ring('XY')];
 }
 
@@ -72,11 +89,22 @@ export function validateDrafts(input:unknown):DraftFile[]{
  return{id:e.id,type:e.type,points:e.points.map((p:any)=>({x:p.x,y:p.y,z:p.z})),...style};});if(f.units!==undefined&&![0,1,2,4,5,6,7].includes(f.units))throw Error('Unidades de dibujo no válidas.');return{id:f.id,name:f.name,visible:f.visible,entities,...f.units!==undefined?{units:f.units}:{}};});
 }
 export const draftStore = { files: [] as DraftFile[], activeId: undefined as string | undefined };
-export type DraftSphere = {center:DraftPoint; radius:number; color:string};
-export function visibleDraftSpheres(): DraftSphere[] {
- return draftStore.files.flatMap(file=>file.visible?file.entities.flatMap(entity=>entity.type==='SPHERE'
-  ? [{center:entity.points[0], radius:draftSize('SPHERE',entity.points)/2, color:entity.color??defaultDrawingColor}]
-  : []):[]);
+export type DraftSolid = {
+ id:string; type:SolidType; center:DraftPoint; dimensions:DraftPoint; color:string;
+};
+export function visibleDraftSolids(): DraftSolid[] {
+ return draftStore.files.flatMap(file=>file.visible?file.entities.flatMap((entity):DraftSolid[]=>{
+  if(!isDraftSolid(entity.type))return [];
+  const [a,b]=entity.points, size=draftSize(entity.type,entity.points);
+  let center=a, dimensions={x:size,y:size,z:size};
+  if(entity.type==='SPHERE') dimensions={x:size/2,y:size/2,z:size/2};
+  else if(entity.type==='CUBE') center={x:a.x+(Math.sign(b.x-a.x)||1)*size/2,y:a.y+(Math.sign(b.y-a.y)||1)*size/2,z:a.z+size/2};
+  else {
+   center={...a,z:a.z+(b.z-a.z)/2};
+   dimensions={x:size,y:size,z:b.z-a.z};
+  }
+  return [{id:entity.id,type:entity.type,center,dimensions,color:entity.color??defaultDrawingColor}];
+ }):[]);
 }
 export const lineweights = [0,5,9,13,15,18,20,25,30,35,40,50,53,60,70,80,90,100,106,120,140,158,200,211];
 

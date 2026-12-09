@@ -1,14 +1,15 @@
 import {selectionColor} from './selection-style.ts';
 import {measurementNumber,measurementValue,displayUnit,inputToSource,measurementFactor,measurementUnitCode,measurementSource,unitKey,unitDefinitions} from './measurement-units';
 import type {CadEntity} from './vendor/cad/core/types';
-import {defaultDrawingColor, draftLabels, draftPaths, draftSize, draftPolygonArea, validateDraftGeometry, draftStore, draftSource, writeScopeDxf, lineweights, type DraftType, type DraftFile, type DraftPoint, type DraftEntity, type DxfSource} from './drafting-data';
+import {defaultDrawingColor, isDraftSolid, isRoundSolid, draftLabels, draftPaths, draftSize, draftPolygonArea, validateDraftGeometry, draftStore, draftSource, writeScopeDxf, lineweights, type DraftType, type DraftFile, type DraftPoint, type DraftEntity, type DxfSource} from './drafting-data';
 
 type ScreenPoint = {x:number; y:number};
 type SnapMode = 'point' | 'line' | 'face';
 type Adapter = {
  capture(x:number,y:number,mode:string,z:number):DraftPoint|undefined;
  project(point:DraftPoint):ScreenPoint|undefined;
- sphereOnCanvas():boolean;
+ solidOnCanvas():boolean;
+ pickSolid(point:ScreenPoint):string|undefined;
  enabled():boolean;
  otherFiles():string[];
  cadSources(scope:string,selected:ReadonlySet<CadEntity>,inFrame:(points:ScreenPoint[])=>boolean):{sources:DxfSource[];warnings:string[]};
@@ -117,6 +118,7 @@ export function installDrafting(adapter:Adapter) {
   if(mode==='select')return;
   const step=mode==='POLYGON' ? `Vértice ${polygon.length+1} · Clic derecho o Enter para cerrar`
    : mode==='POINT' ? 'Marca el punto'
+   : pending && isRoundSolid(mode) ? 'Marca el radio · Altura inicial igual al diámetro en XY'
    : pending ? 'Marca el extremo o el borde' : 'Marca el inicio o el centro';
   command().textContent=`${draftLabels[mode]} · ${step} · ${active()?.name??'Archivo de dibujo nuevo'} · ${modes.size?[...modes].map(k=>snapLabels[k]).join(', '):`Plano XY, Z = ${elevation()}`} · Esc cancela`;
  };
@@ -220,6 +222,7 @@ export function installDrafting(adapter:Adapter) {
    pre.textContent='Unidades de visualización: '+displayUnit()+'\n'+entity.points.map((p,i)=>`${i+1}: Este ${measurementNumber(p.x,1,false)}\nNorte ${measurementNumber(p.y,1,false)}\nElevación ${measurementNumber(p.z,1,false)}`).join('\n\n');
    if(entity.type==='LINE'){const[a,b]=entity.points;pre.textContent+=`\nLongitud 3D: ${measurementValue(Math.hypot(b.x-a.x,b.y-a.y,b.z-a.z))}`;}
    if (entity.type==='POLYGON') pre.textContent+=`\nÁrea en XY: ${measurementValue(draftPolygonArea(entity.points),2)}`;
+   if(isRoundSolid(entity.type))pre.textContent+=`\nAltura: ${measurementValue(entity.points[1].z-entity.points[0].z)}`;
    if (dimensionLabel[entity.type]) pre.textContent+=`\n${dimensionLabel[entity.type]}: ${measurementValue(draftSize(entity.type,entity.points))}`;
    const editCoordinates=document.createElement('button');
    editCoordinates.textContent='Editar coordenadas y medidas…';
@@ -277,12 +280,13 @@ export function installDrafting(adapter:Adapter) {
       ? [{x:ellipse.center.x-ellipse.rx,y:ellipse.center.y-ellipse.ry},{x:ellipse.center.x+ellipse.rx,y:ellipse.center.y+ellipse.ry}]
       : world.map(adapter.project);
      if(!points.every(p=>p!==undefined))continue;
+     const onCanvas=adapter.solidOnCanvas()&&isDraftSolid(entity.type);
      const color=entity.color??defaultDrawingColor,width=Math.max(1,(entity.lineweight??25)*96/2540);
      const node=ellipse
-      ? drawEllipse(geometry,ellipse,bounds,adapter.sphereOnCanvas()?'transparent':sphereGradient(geometry,color,`draft-sphere-${projected.length}`))
-      : drawShape(geometry,points,bounds,entity.color??'#ffbf35',entity.markerSize??8,width);
+      ? drawEllipse(geometry,ellipse,bounds,adapter.solidOnCanvas()?'transparent':sphereGradient(geometry,color,`draft-sphere-${projected.length}`))
+      : drawShape(geometry,points,bounds,onCanvas?'transparent':entity.color??'#ffbf35',entity.markerSize??8,width);
      const item={file,entity,points,world,node,ellipse};projected.push(item);
-     node.style.pointerEvents=mode==='select'?'visiblePainted':'none';
+     node.style.pointerEvents=mode==='select'&&!onCanvas?'visiblePainted':'none';
      const r=points.reduce((box,p)=>({left:Math.min(box.left,p.x),right:Math.max(box.right,p.x),top:Math.min(box.top,p.y),bottom:Math.max(box.bottom,p.y)}), rectangle(points[0],points[0]));
      const [left,right,top,bottom]=[r.left,r.right,r.top,r.bottom].map(n=>Math.floor(n/64));
      if((right-left+1)*(bottom-top+1)>32){wide.push(item);continue;}
@@ -302,7 +306,7 @@ export function installDrafting(adapter:Adapter) {
  }
  function updateProjection() {
   const bounds=viewport.getBoundingClientRect();
-  const signature=JSON.stringify([adapter.enabled(),adapter.sphereOnCanvas(),bounds.toJSON(),...[{x:0,y:0,z:0},{x:1,y:0,z:0},{x:0,y:1,z:0},{x:0,y:0,z:1}].map(adapter.project)]);
+  const signature=JSON.stringify([adapter.enabled(),adapter.solidOnCanvas(),bounds.toJSON(),...[{x:0,y:0,z:0},{x:1,y:0,z:0},{x:0,y:1,z:0},{x:0,y:0,z:1}].map(adapter.project)]);
   if(dirty||signature!==lastProjection){
    dirty=false;lastProjection=signature;
    for(const svg of [geometry,overlay])svg.setAttribute('viewBox',`0 0 ${bounds.width} ${bounds.height}`);
@@ -360,7 +364,7 @@ export function installDrafting(adapter:Adapter) {
   const sphere=mode==='SPHERE'&&pending?sphereProjection([pending,hit.point]):undefined;
   if(sphere)drawEllipse(overlay,sphere,bounds,sphereGradient(overlay,defaults.color,'draft-sphere-preview'));
   const preview=sphere ? [] : mode==='POLYGON' ? [[...polygon,hit.point]]
-   : pending && mode!=='POINT' ? draftPaths(mode,[pending,hit.point]) : [[hit.point]];
+   : pending && mode!=='POINT' ? draftPaths(mode,mouseDimensions(mode,pending,hit.point)) : [[hit.point]];
   for (const path of preview) {
    const screen=path.map(adapter.project);
    if(screen.every(p=>p!==undefined))drawShape(overlay,screen,bounds,defaults.color,6);
@@ -391,7 +395,14 @@ export function installDrafting(adapter:Adapter) {
  byId('draw-point').onclick=()=>start('POINT');
  byId('draw-line').onclick=()=>start('LINE');
  byId('draw-new-file').onclick=()=>{newFile();changed();hint();};
- const dimensionLabel: Partial<Record<DraftType,string>> = {CIRCLE:'Radio',SQUARE:'Lado',SPHERE:'Diámetro'};
+ const dimensionLabel: Partial<Record<DraftType,string>> = {
+  CIRCLE:'Radio',SQUARE:'Lado',SPHERE:'Diámetro',CUBE:'Lado',CYLINDER:'Radio',CONE:'Radio'
+ };
+ function mouseDimensions(type:DraftType,base:DraftPoint,edge:DraftPoint):DraftPoint[]{
+  if(!isRoundSolid(type))return [base,edge];
+  const height=Math.abs(edge.z-base.z)||2*Math.hypot(edge.x-base.x,edge.y-base.y);
+  return [base,{...edge,z:base.z+height}];
+ }
  function parseCoordinates(text:string) {
   const rows=text.trim().split(/\r?\n/).filter(row=>row.trim());
   if (!text.trim() || rows.length>1000) throw Error('Pega entre 1 y 1000 filas con X, Y y Z.');
@@ -429,7 +440,7 @@ export function installDrafting(adapter:Adapter) {
   } else {
    for(let i=0;i<count;i++){
     const group=document.createElement('fieldset'),legend=document.createElement('legend');
-    legend.textContent=type==='POINT'?'Punto':type==='CIRCLE'||type==='SPHERE'?'Centro':i?'Final o esquina opuesta':'Inicio o esquina';
+    legend.textContent=type==='POINT'?'Punto':isRoundSolid(type)?'Centro de la base':type==='CIRCLE'||type==='SPHERE'?'Centro':i?'Final o esquina opuesta':'Inicio o esquina';
     group.append(legend);
     const p=editing?.points[i]??(!i?pending:undefined);
     for (const [axis,label] of [['x','Este (X)'],['y','Norte (Y)'],['z','Elevación (Z)']] as const)
@@ -437,6 +448,7 @@ export function installDrafting(adapter:Adapter) {
     fields.append(group);
    }
    if(dimension)numberField(fields,dimension,'dimension',editing?String(draftSize(type,editing.points)*factor):'');
+   if(isRoundSolid(type))numberField(fields,'Altura','height',editing?String((editing.points[1].z-editing.points[0].z)*factor):'');
    const apply=document.createElement('button');apply.type='button';apply.textContent='Aplicar coordenadas pegadas';
    apply.onclick=()=>{
     try {
@@ -459,8 +471,10 @@ export function installDrafting(adapter:Adapter) {
      const size=inputToSource(Number(values.get('dimension')));
      if(!Number.isFinite(size)||size<=0)throw Error('La dimensión debe ser un número mayor que cero.');
      const a=points[0], old=editing?.points;
-     const sx=type==='SQUARE'&&old&&old[1].x<old[0].x?-1:1,sy=old&&old[1].y<old[0].y?-1:1;
-     points.push({x:a.x+sx*size/(type==='SPHERE'?2:1),y:a.y+(type==='SQUARE'?sy*size:0),z:a.z});
+     const square=type==='SQUARE'||type==='CUBE';
+     const sx=square&&old&&old[1].x<old[0].x?-1:1,sy=old&&old[1].y<old[0].y?-1:1;
+     const height=isRoundSolid(type)?inputToSource(Number(values.get('height'))):0;
+     points.push({x:a.x+sx*size/(type==='SPHERE'?2:1),y:a.y+(square?sy*size:0),z:a.z+height});
     }
     validateDraftGeometry(type,points);
     if(editing){
@@ -542,8 +556,9 @@ export function installDrafting(adapter:Adapter) {
   updateProjection();
   if(mode==='select'){
    const rect=rectangle(p,press.point);
-   const items=drag?projected.filter(item=>p.x>=press.point.x?item.points.every(v=>inside(v,rect)):intersectsDraft(item,rect)):
-    [...near(p,8)].reverse().filter(item=>intersectsDraft(item,{left:p.x-6,right:p.x+6,top:p.y-6,bottom:p.y+6})).slice(0,1);
+   const solidId=drag?undefined:adapter.pickSolid(p);
+   const items=solidId?projected.filter(item=>item.entity.id===solidId).slice(0,1):drag?projected.filter(item=>p.x>=press.point.x?item.points.every(v=>inside(v,rect)):intersectsDraft(item,rect)):
+    [...near(p,8)].reverse().filter(item=>(!adapter.solidOnCanvas()||!isDraftSolid(item.entity.type))&&intersectsDraft(item,{left:p.x-6,right:p.x+6,top:p.y-6,bottom:p.y+6})).slice(0,1);
    if(items.length||drag||geometry.contains(e.target as Node)){
     e.preventDefault();e.stopImmediatePropagation();select(items.map(i=>i.entity),press.modify,press.remove);
     if(drag){
@@ -580,7 +595,7 @@ export function installDrafting(adapter:Adapter) {
     if(polygon.length>=3&&first&&Math.hypot(first.x-p.x,first.y-p.y)<8) finishPolygon();
     else if(polygon.length<1000&&!polygon.some(v=>v.x===hit.point.x&&v.y===hit.point.y))polygon.push(hit.point);
    }else if(!pending)pending=hit.point;
-   else commit(mode,[pending,hit.point]);
+   else commit(mode,mouseDimensions(mode,pending,hit.point));
   }catch(cause){command().textContent=String(cause instanceof Error?cause.message:cause);}
 
   queue();
