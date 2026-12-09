@@ -2,7 +2,7 @@ import {installTerrain} from './terrain-ui';
 import {patchDxfLayerOperations} from './dxf-layer-edits';
 import {LayerPanel} from './layer-panel';
 import {layerOperations,replayLayerOperations} from './cad-layers';
-import {draftStore} from './drafting-data';
+import {defaultDrawingColor, draftStore} from './drafting-data';
 import {installMeasurementUI,setMeasurementSource,measurementNumber,measurementValue,displayUnit} from './measurement-units';
 import {cadDxfSources} from './cad-dxf-scope';
 import {installDrafting} from './drafting';
@@ -392,9 +392,9 @@ window.addEventListener('keydown', e => {
 tools = new CadTools(viewer, {
   activeLayer: () => activeLayer,
   visible: name => { const layer = layersForView().find(layer => layer.name === name); return layer?.isVisible !== false && !layer?.isFrozen; },
-  color: name => { const color = layersForView().find(layer => layer.name === name)?.color; return typeof color === 'string' ? color : '#f39c1c'; },
+  color: name => { const color = layersForView().find(layer => layer.name === name)?.color; return typeof color === 'string' ? color : defaultDrawingColor; },
   layers: () => [...sessionLayers.values()],
-  created: name => { if (!layersForView().some(layer => layer.name === name)) sessionLayers.set(name, { name, color: '#f39c1c', isVisible: true }); renderLayers(); }
+  created: name => { if (!layersForView().some(layer => layer.name === name)) sessionLayers.set(name, { name, color: defaultDrawingColor, isVisible: true }); renderLayers(); }
 });
 function navigationAdapter():NavigationAdapter {
   const context=bim?'bim':selectedSheet?'paper':is3D?'wire':'model';

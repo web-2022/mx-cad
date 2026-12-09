@@ -1,3 +1,5 @@
+import {defaultDrawingColor} from './drafting-data';
+
 export const layout = `
 <main class="shell light-view">
   <header class="topbar">
@@ -19,7 +21,7 @@ export const layout = `
     </section>
     <aside class="properties panel"><div class="section-head"><h2>◈ Propiedades</h2><button id="collapse-right" title="Contraer propiedades">›</button></div><section id="project-properties" aria-label="Propiedades de la selección"></section><section id="model-tools"></section><details id="cad-edit-tools" open><summary>Herramientas CAD del archivo activo</summary>      <section class="panel layer-panel"><div class="section-head"><h2>▤ Capas del plano</h2><span class="badge" id="layer-count">0</span></div>
         <div class="layer-content"><input id="search" class="search" placeholder="Buscar capa…" aria-label="Buscar capa">
-          <form id="new-layer-form" class="new-layer-form"><label class="sr-only" for="new-layer-name">Nombre de capa nueva</label><input id="new-layer-name" placeholder="Nombre de capa nueva" maxlength="255" required><input type="color" id="new-layer-color" value="#f39c1c" aria-label="Color de la capa nueva"><button type="submit" title="Crear capa nueva" aria-label="Crear capa nueva">＋</button></form>
+          <form id="new-layer-form" class="new-layer-form"><label class="sr-only" for="new-layer-name">Nombre de capa nueva</label><input id="new-layer-name" placeholder="Nombre de capa nueva" maxlength="255" required><input type="color" id="new-layer-color" value="${defaultDrawingColor}" aria-label="Color de la capa nueva"><button type="submit" title="Crear capa nueva" aria-label="Crear capa nueva">＋</button></form>
           <p id="layer-error" class="layer-error" role="alert" hidden></p>
           <p id="layer-owner" class="small-note"></p><div id="layer-actions"></div><label class="active-layer-label" for="active-layer">CAPA ACTIVA PARA TRAZOS</label><select id="active-layer"><option value="MX_TRAZOS">MX_TRAZOS (al dibujar)</option></select>
           <div class="layer-list-heading"><span>Visible</span><span>Nombre de capa</span></div><div class="layers" id="layers"><p class="empty-layer">Abre un plano o crea una capa para comenzar.</p></div>

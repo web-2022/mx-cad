@@ -1,3 +1,5 @@
+export const defaultDrawingColor = '#007FFF';
+
 export type DraftPoint={x:number;y:number;z:number};
 export type DraftEntity={id:string;type:'POINT'|'LINE';points:DraftPoint[];color?:string;lineweight?:number;markerSize?:number};
 export type DraftFile={id:string;name:string;visible:boolean;entities:DraftEntity[];units?:number};

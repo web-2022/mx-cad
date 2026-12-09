@@ -1,6 +1,6 @@
 import {measurementNumber,measurementValue,displayUnit,inputToSource,measurementFactor,measurementUnitCode,measurementSource,unitKey,unitDefinitions} from './measurement-units';
 import type {CadEntity} from './vendor/cad/core/types';
-import {draftStore, draftSource, writeScopeDxf, lineweights, type DraftFile, type DraftPoint, type DraftEntity, type DxfSource} from './drafting-data';
+import {defaultDrawingColor, draftStore, draftSource, writeScopeDxf, lineweights, type DraftFile, type DraftPoint, type DraftEntity, type DxfSource} from './drafting-data';
 
 type ScreenPoint = {x:number; y:number};
 type SnapMode = 'point' | 'line' | 'face';
@@ -93,7 +93,7 @@ export function installDrafting(adapter:Adapter) {
  const selected=new Set<DraftEntity>();
  const cadSelection=new Map<CadEntity,{points:DraftPoint[];closed:boolean}[]>();
  const undo:{apply():void; revert():void}[]=[],redo:typeof undo=[];
- const defaults={color:'#ffbf35',lineweight:25,markerSize:8};
+ const defaults={color:defaultDrawingColor,lineweight:25,markerSize:8};
  const active=()=>draftStore.files.find(f=>f.id===draftStore.activeId);
  let planeSource=0;const elevation=()=>planeSource;
  const command=()=>byId('cad-command');
