@@ -100,7 +100,11 @@ Lectura local de DM heredado compatible, bloques GPU con dimensiones reales, fil
 
 ### Archivos de dibujo y proyecto portátil
 
-La barra superior permite guardar y abrir `.mxproject`. Estos paquetes incluyen
+En el menú **Proyecto**, **Nuevo proyecto** inicia un espacio vacío, **Abrir proyecto**
+restaura un archivo `.mxproject` y **Guardar proyecto** permite elegir el nombre y
+la ubicación si el navegador ofrece un selector de guardado. En los demás casos,
+el archivo se descarga con el nombre indicado. **Cargar archivos** incorpora
+planos y modelos al proyecto actual. Estos paquetes incluyen
 copias de los archivos importados, referencias y ajustes, además de los archivos
 de dibujo nuevos. El límite de archivos originales sigue siendo 128 MiB. También
 se admite un proyecto que contenga únicamente dibujos nuevos.
@@ -161,7 +165,7 @@ trasladar a otra capa o eliminar el contenido. `0`, `Defpoints` y capas de Xrefs
 están protegidas. Los botones ↶/↷ Capas deshacen/rehacen estas operaciones;
 son independientes del historial de dibujo y del historial de colores.
 Las operaciones se guardan en el proyecto y se aplican a una copia DXF ASCII al
-usar Guardar como; el DWG original no se sobrescribe. Las definiciones de bloques
+usar **Guardar DXF como…**; el DWG original no se sobrescribe. Las definiciones de bloques
 pueden afectar a todas sus instancias. Las referencias externas no se editan.
 
 La selección normal resalta la entidad completa sin grips de vértices. Para

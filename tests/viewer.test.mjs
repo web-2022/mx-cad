@@ -1,3 +1,4 @@
+import {projectAction} from './project-actions.mjs';
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { _electron as electron, expect } from '@playwright/test';
@@ -73,7 +74,7 @@ test('DXF local: abrir, capas, zoom, PNG y archivo inválido', { timeout: 90000 
       await page.screenshot({ path: 'test-results/dwg.png' });
     }
     assert.deepEqual(errors, []);
-    await page.locator('#clear').click();if(await page.locator('#new-project-dialog').isVisible())await page.locator('[data-new=discard]').click();
+    await projectAction(page, '#clear');if(await page.locator('#new-project-dialog').isVisible())await page.locator('[data-new=discard]').click();
     assert.equal(await page.locator('#stat-files').textContent(), '0');
     assert.equal(await page.locator('#prop-format').textContent(), '—');
     assert.equal(await page.locator('#empty').isVisible(), false);

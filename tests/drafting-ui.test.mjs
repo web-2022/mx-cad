@@ -1,8 +1,9 @@
+import {projectAction,downloadProject} from './project-actions.mjs';
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {_electron as electron,chromium,expect} from '@playwright/test';
 import {readFile,mkdir} from 'node:fs/promises';import path from 'node:path';
-async function downloadText(app,page,selector,name){if(!app){const wait=page.waitForEvent('download');await page.locator(selector).click();return readFile(await (await wait).path(),'utf8');}await mkdir('test-results',{recursive:true});const target=path.resolve('test-results/'+name);await app.evaluate(({session},target)=>{global.__draftSaved=false;session.defaultSession.once('will-download',(_e,item)=>{item.setSavePath(target);item.once('done',(_e,state)=>global.__draftSaved=state==='completed');});},target);await page.locator(selector).click();await expect.poll(()=>app.evaluate(()=>global.__draftSaved)).toBe(true);return readFile(target,'utf8');}
+async function downloadText(app,page,selector,name){if(!app){const wait=page.waitForEvent('download');await (selector === '#save-project-top' ? downloadProject(page, () => projectAction(page, selector), name) : page.locator(selector).click());return readFile(await (await wait).path(),'utf8');}await mkdir('test-results',{recursive:true});const target=path.resolve('test-results/'+name);await app.evaluate(({session},target)=>{global.__draftSaved=false;session.defaultSession.once('will-download',(_e,item)=>{item.setSavePath(target);item.once('done',(_e,state)=>global.__draftSaved=state==='completed');});},target);await (selector === '#save-project-top' ? downloadProject(page, () => projectAction(page, selector), name) : page.locator(selector).click());await expect.poll(()=>app.evaluate(()=>global.__draftSaved)).toBe(true);return readFile(target,'utf8');}
 
 test('drawing files, coordinates, selection, DXF and self-contained project round trip',{timeout:120000},async()=>{
  const browser=process.env.MX_BLOCK_BROWSER?await chromium.launch({executablePath:process.env.MX_BLOCK_BROWSER,headless:true,args:['--no-sandbox','--enable-unsafe-swiftshader','--disable-dev-shm-usage']}):undefined;

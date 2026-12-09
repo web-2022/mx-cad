@@ -168,7 +168,10 @@ function controls() {
   el<HTMLButtonElement>('save-as').disabled=!active||locked||!!documentModel?.metadata.mxProjectComposite;
   el('layout-tabs').inert=locked;
   el('new-layer-form').inert=!!documentModel?.metadata.mxProjectComposite||!!bim;
+  el<HTMLButtonElement>('project-trigger').disabled = locked;
   el<HTMLButtonElement>('clear').disabled = locked;
+  el<HTMLButtonElement>('open-project-top').disabled = locked;
+  el<HTMLButtonElement>('save-project-top').disabled = locked || !project?.hasContent;
   el<HTMLButtonElement>('open').disabled = locked;
   navigation?.refresh();
 }
@@ -380,7 +383,10 @@ viewport.addEventListener('dragleave', e => { if (!viewport.contains(e.relatedTa
 viewport.addEventListener('drop', e => { e.preventDefault(); viewport.classList.remove('dragging'); const files=Array.from(e.dataTransfer?.files??[]);if(files.length)openFiles(files); });
 window.addEventListener('keydown', e => {
   if(e.key==='Escape'){const canvas=navigationAdapter().canvas;if(pointerActive)canvas.dispatchEvent(new PointerEvent('pointercancel',{pointerId:activePointer,bubbles:true}));pointerActive=false;if(canvas.hasPointerCapture(activePointer))canvas.releasePointerCapture(activePointer);if(el('viewport').hasPointerCapture(activePointer))el('viewport').releasePointerCapture(activePointer);tools?.escape();view3D?.escape();paperView?.escape();bim?.escape();const n=el('notice');if(!n.classList.contains('error'))n.hidden=true;}
-  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'o') { e.preventDefault(); selectFile(); }
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
+    e.preventDefault();
+    if (!document.querySelector('dialog[open]')) el('save-project-top').click();
+  } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'o') { e.preventDefault(); selectFile(); }
   else if (!(e.target instanceof HTMLInputElement) && (active||!!bim) && !controller && e.key.toLowerCase() === 'f') navigation?.change(()=>fitDrawing());
 });
 tools = new CadTools(viewer, {
@@ -531,7 +537,6 @@ installDrafting({
  capture:(x,y,mode,z)=>{const view=bim??(is3D?view3D:undefined);if(view)return view.draftCapture(x,y,mode,z);return tools!.draftCapture(x,y,mode,z);}
 });
 const drawMenu=el('draw-menu') as HTMLDetailsElement;drawMenu.addEventListener('pointerenter',()=>drawMenu.open=true);drawMenu.addEventListener('pointerleave',()=>{if(!drawMenu.contains(document.activeElement))drawMenu.open=false;});
-el('save-project-top').onclick=()=>el('project-save').click();el('open-project-top').onclick=()=>el('project-open').click();
 
 viewport.addEventListener('mx:draftselect',()=>{tools?.clearSelection();bim?.escape();view3D?.escape();project?.entitySelection();});
 
