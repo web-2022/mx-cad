@@ -1,3 +1,4 @@
+import {selectionColor} from './selection-style.ts';
 import {measurementValue} from './measurement-units';
 import {draftProjection,draftCapture} from './three-drafting';
 import {renderPixelRatio,type RenderQuality} from './render-quality';
@@ -86,15 +87,15 @@ export class CadGpuView {
   return {pick:{shape,kind:'entity',world:true},surface:hit.owner};
  }
  private marker:any;
- /** Yellow marker for a picked vertex or segment (surfaces keep their face highlight). */
+ /** Selection marker for a picked vertex or segment (surfaces keep their face highlight). */
  private mark(pick?:Pick){
   if(this.marker){this.root.remove(this.marker);this.marker.geometry.dispose();this.marker.material.dispose();this.marker=undefined;}
   if(!pick||pick.kind==='entity'&&!pick.shape.surface&&pick.shape.points.length>1)return this.markLine(pick);
   const local=(p:P)=>[p.x-this.origin.x,p.y-this.origin.y,(p.z??0)-this.origin.z];
   const g=new T.BufferGeometry();
-  if(pick.kind==='vertex'){const p=pick.shape.surface?pick.shape.surface.points[pick.index!]:pick.shape.nodes[pick.index!];g.setAttribute('position',new T.Float32BufferAttribute(local(p),3));this.marker=new T.Points(g,new T.PointsMaterial({color:0xffee75,size:11,sizeAttenuation:false,depthTest:false}));}
-  else if(pick.kind==='segment'){const n=pick.shape.nodes;g.setAttribute('position',new T.Float32BufferAttribute([...local(n[pick.index!]),...local(n[(pick.index!+1)%n.length])],3));this.marker=new T.LineSegments(g,new T.LineBasicMaterial({color:0xffee75,depthTest:false}));}
-  else if(pick.shape.points.length===1){g.setAttribute('position',new T.Float32BufferAttribute(local(pick.shape.points[0]),3));this.marker=new T.Points(g,new T.PointsMaterial({color:0xffee75,size:11,sizeAttenuation:false,depthTest:false}));}
+  if(pick.kind==='vertex'){const p=pick.shape.surface?pick.shape.surface.points[pick.index!]:pick.shape.nodes[pick.index!];g.setAttribute('position',new T.Float32BufferAttribute(local(p),3));this.marker=new T.Points(g,new T.PointsMaterial({color:selectionColor,size:11,sizeAttenuation:false,depthTest:false}));}
+  else if(pick.kind==='segment'){const n=pick.shape.nodes;g.setAttribute('position',new T.Float32BufferAttribute([...local(n[pick.index!]),...local(n[(pick.index!+1)%n.length])],3));this.marker=new T.LineSegments(g,new T.LineBasicMaterial({color:selectionColor,depthTest:false}));}
+  else if(pick.shape.points.length===1){g.setAttribute('position',new T.Float32BufferAttribute(local(pick.shape.points[0]),3));this.marker=new T.Points(g,new T.PointsMaterial({color:selectionColor,size:11,sizeAttenuation:false,depthTest:false}));}
   else {g.dispose();return;}
   this.marker.renderOrder=101;this.root.add(this.marker);
  }
@@ -102,7 +103,7 @@ export class CadGpuView {
   if(!pick)return;
   const local=(p:P)=>[p.x-this.origin.x,p.y-this.origin.y,(p.z??0)-this.origin.z],pts=pick.shape.points,v:number[]=[];
   for(let i=0;i<pts.length-(pick.shape.closed?0:1);i++)v.push(...local(pts[i]),...local(pts[(i+1)%pts.length]));
-  const g=new T.BufferGeometry();g.setAttribute('position',new T.Float32BufferAttribute(v,3));this.marker=new T.LineSegments(g,new T.LineBasicMaterial({color:0xffee75,depthTest:false}));this.marker.renderOrder=101;this.root.add(this.marker);
+  const g=new T.BufferGeometry();g.setAttribute('position',new T.Float32BufferAttribute(v,3));this.marker=new T.LineSegments(g,new T.LineBasicMaterial({color:selectionColor,depthTest:false}));this.marker.renderOrder=101;this.root.add(this.marker);
  }
  isDraftEntityVisible(entity:import('./vendor/cad/core/types').CadEntity){
   return this.isolated===undefined||this.surfaces.some((surface,i)=>surface.entity===entity&&this.visible(i));
@@ -155,7 +156,7 @@ export class CadGpuView {
   return draftCapture(this.camera,this.canvas,this.scene,[this.origin.x,this.origin.y,this.origin.z],x,y,mode,z);
  }
  cursorPoint(x:number,y:number){const hit=this.hit(x,y);return hit?{x:hit.point.x+this.origin.x,y:hit.point.y+this.origin.y,z:(hit.point.z??0)+this.origin.z}:undefined;}
- private highlight(){if(this.selectionObject){this.root.remove(this.selectionObject);this.selectionObject.geometry.dispose();this.selectionObject.material.dispose();this.selectionObject=undefined;}if(this.selected===undefined)return;const r=this.ranges[this.selected],g=new T.BufferGeometry();g.setAttribute('position',new T.BufferAttribute(this.positions.slice(r.start*3,(r.start+r.count)*3),3));g.setIndex(Array.from({length:r.count},(_,i)=>i));const m=new T.MeshBasicMaterial({color:0xffdf55,transparent:true,opacity:.4,side:T.DoubleSide,depthTest:false});this.selectionObject=new T.Mesh(g,m);this.selectionObject.renderOrder=100;this.root.add(this.selectionObject);}
+ private highlight(){if(this.selectionObject){this.root.remove(this.selectionObject);this.selectionObject.geometry.dispose();this.selectionObject.material.dispose();this.selectionObject=undefined;}if(this.selected===undefined)return;const r=this.ranges[this.selected],g=new T.BufferGeometry();g.setAttribute('position',new T.BufferAttribute(this.positions.slice(r.start*3,(r.start+r.count)*3),3));g.setIndex(Array.from({length:r.count},(_,i)=>i));const m=new T.MeshBasicMaterial({color:selectionColor,transparent:true,opacity:.4,side:T.DoubleSide,depthTest:false});this.selectionObject=new T.Mesh(g,m);this.selectionObject.renderOrder=100;this.root.add(this.selectionObject);}
  private selectionDetail(){
   const selected=this.selected;
   const surface=selected===undefined?undefined:this.surfaces[selected];

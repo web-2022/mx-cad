@@ -1,3 +1,4 @@
+import {selectionColor} from './selection-style.ts';
 import {measurementNumber,measurementValue,displayUnit,inputToSource,measurementFactor,measurementUnitCode,measurementSource,unitKey,unitDefinitions} from './measurement-units';
 import type {CadEntity} from './vendor/cad/core/types';
 import {defaultDrawingColor, draftLabels, draftPaths, draftSize, draftPolygonArea, validateDraftGeometry, draftStore, draftSource, writeScopeDxf, lineweights, type DraftType, type DraftFile, type DraftPoint, type DraftEntity, type DxfSource} from './drafting-data';
@@ -291,14 +292,13 @@ export function installDrafting(adapter:Adapter) {
   if(mode==='select'){
    for (const item of projected) {
     if (!selected.has(item.entity)) continue;
-    const highlight = item.entity.type === 'POLYGON' ? '#d00000' : '#ffff00';
-    drawShape(overlay,item.points,bounds,highlight,(item.entity.markerSize??8)+3);
+    drawShape(overlay,item.points,bounds,selectionColor,(item.entity.markerSize??8)+3);
    }
    for(const shape of [...cadSelection.values()].flat()){
     const points=shape.points.map(adapter.project);
     if(!points.every(p=>p!==undefined))continue;
-    if(points.length<2)drawShape(overlay,points,bounds,'#ffff00');
-    else element(overlay,shape.closed?'polygon':'polyline',{points:points.map(p=>`${p.x-bounds.left},${p.y-bounds.top}`).join(' '),fill:'none',stroke:'#ffff00','stroke-width':2});
+    if(points.length<2)drawShape(overlay,points,bounds,selectionColor);
+    else element(overlay,shape.closed?'polygon':'polyline',{points:points.map(p=>`${p.x-bounds.left},${p.y-bounds.top}`).join(' '),fill:'none',stroke:selectionColor,'stroke-width':2});
    }
    if(cursor&&down&&Math.hypot(cursor.x-down.point.x,cursor.y-down.point.y)>4){
     const r=rectangle(cursor,down.point),window=cursor.x>=down.point.x,color=window?'#69a9ff':'#69f5b6';

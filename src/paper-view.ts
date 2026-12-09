@@ -1,3 +1,4 @@
+import {selectionColor} from './selection-style.ts';
 import {shapesFromDocument,closest,distance,type Shape} from './geometry';
 import {ShapeIndex} from './shape-index';
 import { CadCanvasRenderer, createCadSceneDocument, computeCadDocumentBounds, type CadDocument, type CadShxGlyphResolver } from './vendor/cad/index';
@@ -98,7 +99,7 @@ export class PaperView {
       }
       this.renderer.setDocument(prepared.paper,this.view);ctx.drawImage(this.scratch,0,0,width,height);ctx.restore();
       if(s.width&&s.height){const p=this.screen({x:s.origin.x,y:s.origin.y+s.height});ctx.strokeStyle='#252b36';ctx.lineWidth=1;ctx.strokeRect(p.x,p.y,s.width*this.view.scale,s.height*this.view.scale);}
-      if(this.selected){ctx.strokeStyle='#e6a000';ctx.lineWidth=3;ctx.beginPath();this.selected.points.forEach((p,i)=>{const q=this.screen(p);if(i)ctx.lineTo(q.x,q.y);else ctx.moveTo(q.x,q.y);});if(this.selected.closed)ctx.closePath();ctx.stroke();}
+      if(this.selected){ctx.strokeStyle=selectionColor;ctx.lineWidth=3;ctx.beginPath();this.selected.points.forEach((p,i)=>{const q=this.screen(p);if(i)ctx.lineTo(q.x,q.y);else ctx.moveTo(q.x,q.y);});if(this.selected.closed)ctx.closePath();ctx.stroke();}
       this.onView?.(Math.round(this.view.scale/this.referenceScale*100));
     }finally{this.rendering=false;}
   }

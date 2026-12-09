@@ -1,3 +1,4 @@
+import {selectionColor} from './selection-style.ts';
 import {measurementValue} from './measurement-units';
 import {drawingPoint} from './coordinate-space';
 import {EntityEdits} from './entity-edits';
@@ -258,7 +259,7 @@ export class CadTools {
       const node=document.createElementNS(ns,screen.length===1?'circle':s.closed?'polygon':'polyline');
       if(screen.length===1){node.setAttribute('cx',String(screen[0].x));node.setAttribute('cy',String(screen[0].y));node.setAttribute('r','6');}
       else node.setAttribute('points',screen.map(p=>`${p.x},${p.y}`).join(' '));
-      node.setAttribute('stroke',selected?'#ffee75':this.layerOptions.color(s.layer));node.setAttribute('stroke-width',selected?'3':'2');node.setAttribute('fill',s.closed?'#f9bc3920':'none');
+      node.setAttribute('stroke',selected?selectionColor:this.layerOptions.color(s.layer));node.setAttribute('stroke-width',selected?'3':'2');node.setAttribute('fill',s.closed?(selected?selectionColor+'20':'#f9bc3920'):'none');
       if(s.type==='MEDICION')node.setAttribute('stroke-dasharray','6 4');this.svg.append(node);
       if(s.type==='MEDICION'){const a=screen[0],b=screen.at(-1)!;const label=document.createElementNS(ns,'text');label.setAttribute('x',String((a.x+b.x)/2+8));label.setAttribute('y',String((a.y+b.y)/2-8));label.setAttribute('fill','#ffee75');label.setAttribute('stroke','#172642');label.setAttribute('stroke-width','3');label.setAttribute('paint-order','stroke');label.setAttribute('font-size','12');const unit:Record<string,string>={'Metros':'m','Milímetros':'mm','Centímetros':'cm','Kilómetros':'km','Pulgadas':'in','Pies':'ft'};label.textContent='XY · '+measurementValue(metrics(s).length);this.svg.append(label);}
     };
@@ -276,7 +277,7 @@ export class CadTools {
       if(pts.length===1){const c=document.createElementNS(ns,'circle');c.setAttribute('cx',String(pts[0].x));c.setAttribute('cy',String(pts[0].y));c.setAttribute('r','8');c.setAttribute('fill','none');c.setAttribute('stroke',color);c.setAttribute('stroke-width','2');this.svg.append(c);return;}
       const path=document.createElementNS(ns,'path');path.setAttribute('d','M'+pts.map(q=>`${q.x},${q.y}`).join('L')+(p.shape.closed?'Z':''));path.setAttribute('fill','none');path.setAttribute('stroke',color);path.setAttribute('stroke-width','2');path.setAttribute('stroke-dasharray','6 4');this.svg.append(path);
     };
-    for(const p of this.picks)mark(p,'#ffee75',false);
+    for(const p of this.picks)mark(p,selectionColor,false);
     if(this.mode==='select'&&this.hover&&!this.picks.some(p=>samePick(p,this.hover))){
       mark(this.hover,'#69d2f5',true);
       const anchor=this.hover.kind==='segment'?this.hover.shape.nodes[this.hover.index!]:this.hover.kind==='vertex'?this.hover.shape.nodes[this.hover.index!]:this.hover.shape.points[0];

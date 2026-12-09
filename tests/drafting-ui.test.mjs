@@ -121,6 +121,13 @@ test('figures support pasted coordinates, editable dimensions, mouse vertices an
   await expect(page.locator('.draft-overlay:not(.draft-aids) polyline[stroke="#007FFF"]').last()).toBeVisible();
   await page.keyboard.press('Escape');
   await expect(selection).toHaveCount(0);
+  await choose('RECTANGLE');
+  for(const [x,y] of [[.22,.5],[.32,.68]]) await page.mouse.click(view.x+view.width*x,view.y+view.height*y);
+  await expect(properties.getByRole('heading')).toHaveText('Rectángulo');
+  await page.keyboard.press('Escape');
+  await page.mouse.click(view.x+view.width*.27,view.y+view.height*.5);
+  await expect(properties.getByRole('heading')).toHaveText('Rectángulo');
+  await expect(selection).toHaveCount(1);
   const raw=await downloadText(app,page,'#save-project-top','figuras.mxproject');
   const project=JSON.parse(raw);
   const [polygon,circle,sphere,mousePolygon]=project.ui.drawings[0].entities;
@@ -130,7 +137,7 @@ test('figures support pasted coordinates, editable dimensions, mouse vertices an
   assert.equal(mousePolygon.points.length,3);
   await page.reload();
   await page.locator('#project-input').setInputFiles({name:'figuras.mxproject',mimeType:'application/json',buffer:Buffer.from(raw)});
-  await expect(page.locator('#drawing-files')).toContainText('(4)');
+  await expect(page.locator('#drawing-files')).toContainText('(5)');
   await page.locator('#drawing-files button').first().click();
   const dxf=await downloadText(app,page,'#draft-file-download','figuras.dxf');
   assert.match(dxf,/0\nCIRCLE\n[\s\S]*?40\n12\n/);

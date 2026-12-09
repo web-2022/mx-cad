@@ -1,3 +1,4 @@
+import {selectionColor} from './selection-style.ts';
 import {ShapeIndex} from './shape-index.ts';
 import type { Shape, Point } from './geometry';
 
@@ -84,7 +85,7 @@ export class View3D {
     const ctx=this.canvas.getContext('2d');if(!ctx)return;ctx.setTransform(ratio,0,0,ratio,0,0);
     ctx.fillStyle=this.light?'#f4f5f7':'#111d31';ctx.fillRect(0,0,width,height);
     ctx.strokeStyle=this.light?'#192844':'#e4ebf3';ctx.fillStyle=ctx.strokeStyle;ctx.lineWidth=1;
-    for(const s of this.shapes){ctx.strokeStyle=s===this.selected?'#ffee75':s.color??(this.light?'#192844':'#e4ebf3');ctx.beginPath();s.points.forEach((p,i)=>{const q=projectPoint(p,this.center,this.yaw,this.pitch);const x=width/2+this.pan.x+q.x*this.scale,y=height/2+this.pan.y-q.y*this.scale;if(i)ctx.lineTo(x,y);else ctx.moveTo(x,y);if(s.points.length===1)ctx.fillRect(x-2,y-2,4,4);});if(s.closed)ctx.closePath();ctx.stroke();}
+    for(const s of this.shapes){ctx.strokeStyle=s===this.selected?selectionColor:s.color??(this.light?'#192844':'#e4ebf3');ctx.beginPath();s.points.forEach((p,i)=>{const q=projectPoint(p,this.center,this.yaw,this.pitch);const x=width/2+this.pan.x+q.x*this.scale,y=height/2+this.pan.y-q.y*this.scale;if(i)ctx.lineTo(x,y);else ctx.moveTo(x,y);if(s.points.length===1)ctx.fillRect(x-2,y-2,4,4);});if(s.closed)ctx.closePath();ctx.stroke();}
     const axes={x:projectPoint({x:1,y:0,z:0},{x:0,y:0,z:0},this.yaw,this.pitch),y:projectPoint({x:0,y:1,z:0},{x:0,y:0,z:0},this.yaw,this.pitch),z:projectPoint({x:0,y:0,z:1},{x:0,y:0,z:0},this.yaw,this.pitch)};this.host.parentElement?.dispatchEvent(new CustomEvent('mx:axes',{detail:axes}));
   }
   destroy(){if(this.frame)cancelAnimationFrame(this.frame);this.observer.disconnect();this.canvas.remove();}
