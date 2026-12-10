@@ -1,5 +1,5 @@
 export interface ProjectEntry {id:string;file:File;companions:File[];resources:File[];state:any;visible:boolean;opacity:number;color?:string;label?:string;expanded?:boolean;}
-export const modelFile=(name:string)=>/\.(dwg|dxf|ifc|glb|gltf|dm|dmx|csv|txt|tsv)$/i.test(name);
+export const modelFile=(name:string)=>/\.(dwg|dxf|msr%?|ifc|glb|gltf|dm|dmx|csv|txt|tsv)$/i.test(name);
 const limit=128*1024*1024;
 export function safeState(value:unknown):any{
  let count=0;const visit=(v:any,depth:number):any=>{if(depth>32||++count>2000000)throw Error('Estado de proyecto demasiado complejo.');if(v===null||typeof v==='string'||typeof v==='boolean')return v;if(typeof v==='number'){if(!Number.isFinite(v))throw Error('Número no válido en el proyecto.');return v;}if(Array.isArray(v))return v.map(x=>visit(x,depth+1));if(v&&typeof v==='object'){const out:Record<string,any>=Object.create(null);for(const[k,x]of Object.entries(v)){if(['__proto__','constructor','prototype'].includes(k))throw Error('Clave de proyecto no válida.');out[k]=visit(x,depth+1);}return out;}throw Error('Valor de proyecto no válido.');};return visit(value,0);

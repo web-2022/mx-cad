@@ -3,7 +3,7 @@ import {createExtractorFromData} from 'node-unrar-js/esm/index.esm.js';
 import wasmUrl from 'node-unrar-js/esm/js/unrar.wasm?url';
 
 const maxBytes=512*1024*1024;
-const supported=/\.(?:mxproject|dwg|dxf|ifc|glb|gltf|bin|dm|dmx|csv|txt|tsv|png|jpe?g|webp|bmp|shx|ttf|otf|ctb|stb)$/i;
+const supported=/\.(?:mxproject|dwg|dxf|msr%?|ifc|glb|gltf|bin|dm|dmx|csv|txt|tsv|png|jpe?g|webp|bmp|shx|ttf|otf|ctb|stb)$/i;
 
 self.onmessage=async ({data}:MessageEvent<File>)=>{
  try{

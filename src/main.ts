@@ -1,3 +1,4 @@
+import {importMsr,type MsrReport} from './msr-import';
 import {installTerrain} from './terrain-ui';
 import {patchDxfLayerOperations} from './dxf-layer-edits';
 import {LayerPanel} from './layer-panel';
@@ -238,16 +239,19 @@ async function open(file: File,companions:File[]=[],state?:any) {
   if (controller) return;
   if(/\.(nwd|nwc|nwf)$/i.test(file.name)){notice('NWD/NWC/NWF no se abren directamente. Convierte el modelo previamente a IFC o GLB/glTF.',true);return;}
   if(/\.(ifc|glb|gltf|dm|dmx|csv|txt|tsv)$/i.test(file.name)){await openBim(file,companions,state);return;}
-  if (!/\.(dwg|dxf)$/i.test(file.name)) { notice('Selecciona un archivo DWG, DXF, IFC, GLB o glTF.', true); return; }
+  if (!/\.(dwg|dxf|msr%?)$/i.test(file.name)) { notice('Selecciona un archivo DWG, DXF, IFC, GLB o glTF.', true); return; }
   if (!file.size) { notice('El archivo está vacío. Selecciona otro plano.', true); return; }
   controller = new AbortController(); controls(); el('busy').hidden = false; el('notice').hidden = true;
   el('progress-text').textContent = 'Abriendo plano…';
   try {
-    const result = await viewer.loadFile(file, { signal: controller.signal });
+    let source=file,msrReport:MsrReport|undefined;
+    if(/\.msr%?$/i.test(file.name)){el('progress-text').textContent='Leyendo superficie nativa MineSight/MinePlan…';const imported=await importMsr(file,controller.signal);source=imported.file;msrReport=imported.report;}
+    const result = await viewer.loadFile(source, { signal: controller.signal });
     closeBim();view3D?.destroy();view3D=undefined;
     sessionLayers.clear(); activeLayer = 'MX_TRAZOS'; el('layer-error').hidden = true;
-    document.querySelector('.shell')!.classList.remove('project-composite');documentModel = viewer.renderer.getSourceDocument();sourceStyleDirty=false; active = true; currentName = file.name;originalFile=file;fileRevision++;
+    document.querySelector('.shell')!.classList.remove('project-composite');documentModel = viewer.renderer.getSourceDocument();sourceStyleDirty=false; active = true; currentName = file.name;originalFile=source;fileRevision++;
     selectedSheet=undefined;el('viewer-paper').hidden=true;el('paper-info').hidden=true;
+    if(documentModel&&msrReport){documentModel.metadata.mxMsrSource=msrReport;documentModel.warnings.push(...msrReport.warnings);result.warnings.push(...msrReport.warnings);}
     if(documentModel)prepareReferences(documentModel);
     viewer.renderer.setDocument(documentModel!);renderSpaces();
     setView3D(false,false);
@@ -258,14 +262,14 @@ async function open(file: File,companions:File[]=[],state?:any) {
     const heights=is3D?currentCad3D()?.heightSummary:heightSummary(worldShapes(documentModel!));workElevation=heights&&Math.abs(heights.max-heights.min)<1e-7?heights.min:undefined;
     el('empty').hidden = true;
     el('filename').textContent = file.name; el('tab').textContent = file.name;
-    el('filemeta').textContent = `${result.format.toUpperCase()} · ${(file.size / 1024).toLocaleString('es-PE', { maximumFractionDigits: 1 })} KB`;
+    el('filemeta').textContent = `${msrReport?'MSR (superficie experimental)':result.format.toUpperCase()} · ${(file.size / 1024).toLocaleString('es-PE', { maximumFractionDigits: 1 })} KB`;
     el<HTMLInputElement>('search').value = ''; renderLayers(); updateProperties(file);
     el('status').textContent = `${documentModel?.entities.length.toLocaleString('es-PE') ?? 0} entidades · ${el('layer-count').textContent} capas · ${(result.elapsedMs / 1000).toFixed(2)} s`;
     showDrawingWarnings(result.warnings);
     if (!documentModel?.entities.length) notice('El archivo se abrió, pero no contiene geometría 2D visible compatible.');
   } catch (error) {
     const cancelled = controller.signal.aborted;
-    notice(cancelled ? 'Apertura cancelada.' : `No se pudo leer el plano. Puede estar dañado o utilizar una versión no compatible. ${error instanceof Error ? error.message : ''}`, !cancelled);
+    notice(cancelled ? 'Apertura cancelada.' : /\.msr%?$/i.test(file.name)?`No se pudo importar el MSR. ${error instanceof Error?error.message:String(error)}`:`No se pudo leer el plano. Puede estar dañado o utilizar una versión no compatible. ${error instanceof Error ? error.message : ''}`, !cancelled);
   } finally { controller = undefined; el('busy').hidden = true; renderSpaces();controls(); }
 }
 const input = el<HTMLInputElement>('file-input');
@@ -417,7 +421,7 @@ window.addEventListener('beforeunload', () => {bim?.destroy();view3D?.destroy();
 
 const saveDialog=document.createElement('dialog');saveDialog.className='save-dialog';saveDialog.innerHTML='<h2>Guardar como DXF</h2><p id="save-details"></p><p>DWG editado no disponible con el motor actual. Las referencias externas y fuentes se mantienen vinculadas; no se incrustan.</p><label>Nombre <input id="save-name" value="plano.dxf"></label><div><button id="save-cancel">Cancelar</button><button id="save-confirm">Guardar DXF</button></div>';document.body.append(saveDialog);
 el('save-cancel').onclick=()=>saveDialog.close();
-el('save-as').onclick=()=>{if(!originalFile||bim)return;el<HTMLInputElement>('save-name').value=currentName.replace(/\.(dwg|dxf)$/i,'')+'-editado.dxf';el('save-details').textContent=/\.dwg$/i.test(currentName)?'Conversión local DWG → DXF mediante LibreDWG. Objetos propietarios, proxies y funciones no compatibles pueden perderse. Comprueba el resultado en AutoCAD.':'Se conserva el contenido del DXF ASCII original, incluidos registros no dibujados, bloques y Layouts. Se aplican cambios de color y se añaden trazos confirmados. Las mediciones temporales se excluyen.';if(documentModel?.metadata.mxRecoveredTables)el('save-details').textContent+=' Las tablas recuperadas mediante su gráfico original no conservan una estructura de celdas editable en esta conversión; comprueba las tablas y los OLE en la copia DXF.';saveDialog.showModal();};
+el('save-as').onclick=()=>{if(!originalFile||bim)return;el<HTMLInputElement>('save-name').value=currentName.replace(/\.(dwg|dxf|msr%?)$/i,'')+'-editado.dxf';el('save-details').textContent=/\.dwg$/i.test(currentName)?'Conversión local DWG → DXF mediante LibreDWG. Objetos propietarios, proxies y funciones no compatibles pueden perderse. Comprueba el resultado en AutoCAD.':'Se conserva el contenido del DXF ASCII original, incluidos registros no dibujados, bloques y Layouts. Se aplican cambios de color y se añaden trazos confirmados. Las mediciones temporales se excluyen.';if(documentModel?.metadata.mxMsrSource)el('save-details').textContent='Exportación DXF de las mallas MSR compatibles y sus cambios. No es escritura MSR ni conserva en el DXF los atributos, materiales u objetos nativos no recuperados. El archivo MSR original se mantiene dentro del proyecto.';if(documentModel?.metadata.mxRecoveredTables)el('save-details').textContent+=' Las tablas recuperadas mediante su gráfico original no conservan una estructura de celdas editable en esta conversión; comprueba las tablas y los OLE en la copia DXF.';saveDialog.showModal();};
 el('save-confirm').onclick=async()=>{
  if(!originalFile||!tools)return;const source=originalFile,edits=tools.edits.changes;saveDialog.close();controller=new AbortController();const signal=controller.signal;el('busy').hidden=false;el('progress-text').textContent='Preparando DXF local…';controls();
  try{let bytes=new Uint8Array(await source.arrayBuffer());if(/\.dwg$/i.test(source.name))bytes=await new Promise<Uint8Array<ArrayBuffer>>((resolve,reject)=>{const worker=new Worker(new URL('./dwg-export-worker.ts',import.meta.url),{type:'module'});const finish=(error?:Error,result?:Uint8Array<ArrayBuffer>)=>{clearTimeout(timer);worker.terminate();signal.removeEventListener('abort',abort);error?reject(error):resolve(result!);};const abort=()=>finish(new DOMException('Cancelado','AbortError'));signal.addEventListener('abort',abort,{once:true});const timer=setTimeout(()=>finish(Error('La conversión excedió 120 segundos')),120000);worker.onerror=()=>finish(Error('No se pudo ejecutar la conversión local'));worker.onmessage=e=>{if(e.data.error)finish(Error(e.data.error));else finish(undefined,new Uint8Array(e.data.bytes));};worker.postMessage({bytes:bytes.buffer,wasmPath:new URL('wasm/',document.baseURI).href},[bytes.buffer]);});

@@ -112,13 +112,15 @@ export class ProjectManager {
             await this.load(project);
             return;
         }
-        const models = files.filter(f => modelFile(f.name));
+        const pairedBackup=(f:File)=>/\.msr%$/i.test(f.name)&&files.some(p=>p.name.toLowerCase()===f.name.slice(0,-1).toLowerCase());
+        const models = files.filter(f => modelFile(f.name)&&!pairedBackup(f));
         if (this.entries.length + models.length > 100) {
             this.adapter.notice('Un proyecto admite hasta 100 modelos.', true);
             return;
         }
+        if(files.some(pairedBackup))this.adapter.notice('El .msr% homónimo se conserva como acompañante: se abre el .msr principal, sin duplicar versiones.');
         if (!models.length) {
-            this.adapter.notice('Selecciona archivos DWG, DXF, IFC, GLB/glTF o modelos de bloques compatibles.', true);
+            this.adapter.notice('Selecciona archivos DWG, DXF, MSR (superficies triangulares), IFC, GLB/glTF o modelos de bloques compatibles.', true);
             return;
         }
         this.busy = true;
@@ -128,14 +130,14 @@ export class ProjectManager {
         try {
             const added:ProjectEntry[]=[];
             for (const file of models) {
-                const e: ProjectEntry = { id: crypto.randomUUID(), file, companions: files.filter(f => !modelFile(f.name)), resources: [], state: null, visible: true, opacity: 1 };
-                e.expanded=previousIDs.size===0&&models.length===1&&/\.(dwg|dxf)$/i.test(e.file.name);this.entries.push(e);
+                const e: ProjectEntry = { id: crypto.randomUUID(), file, companions: files.filter(f => !modelFile(f.name)||(pairedBackup(f)&&f.name.slice(0,-1).toLowerCase()===file.name.toLowerCase())), resources: [], state: null, visible: true, opacity: 1 };
+                e.expanded=previousIDs.size===0&&models.length===1&&/\.(dwg|dxf|msr%?)$/i.test(e.file.name);this.entries.push(e);
                 if (e&&!await this.activate(e)) {
                     this.entries = this.entries.filter(x => x !== e);
                 }else added.push(e);
             }
             if(!added.length)return;
-            if (!this.entries.some(e=>largeDm(e.file)) && this.entries.filter(e => /\.(dwg|dxf|dm|dmx|csv|txt|tsv)$/i.test(e.file.name)).length > 1) {
+            if (!this.entries.some(e=>largeDm(e.file)) && this.entries.filter(e => /\.(dwg|dxf|msr%?|dm|dmx|csv|txt|tsv)$/i.test(e.file.name)).length > 1) {
                 if (!await this.combine(true, undefined, previousScene)) {
                     const all = this.entries, selection = this.selected;
                     this.entries = all.filter(e => previousIDs.has(e.id));
@@ -191,7 +193,7 @@ export class ProjectManager {
         this.close();
         this.render();
         try {
-            await this.activate(e);if(/\.(dwg|dxf)$/i.test(e.file.name))e.expanded=true;
+            await this.activate(e);if(/\.(dwg|dxf|msr%?)$/i.test(e.file.name))e.expanded=true;
         }
         catch (error) {
             this.adapter.notice('No se restauró todo el estado: ' + String(error), true);
@@ -208,7 +210,7 @@ export class ProjectManager {
         const index = this.entries.findIndex(e => e.id === id);
         if (index < 0)
             return;
-        const wasActive = this.active === id, preserve = this.composite ? this.adapter.capture().state : undefined, shared = /\.(dwg|dxf|dm|dmx|csv|txt|tsv)$/i.test(this.entries[index].file.name);
+        const wasActive = this.active === id, preserve = this.composite ? this.adapter.capture().state : undefined, shared = /\.(dwg|dxf|msr%?|dm|dmx|csv|txt|tsv)$/i.test(this.entries[index].file.name);
         this.entries.splice(index, 1);
         this.docs.delete(id);
         this.models.delete(id);
@@ -219,7 +221,7 @@ export class ProjectManager {
             this.active = undefined;
             this.composite = false;
             if (this.entries.length) {
-                if (this.entries.some(e => /\.(dwg|dxf|dm|dmx|csv|txt|tsv)$/i.test(e.file.name)))
+                if (this.entries.some(e => /\.(dwg|dxf|msr%?|dm|dmx|csv|txt|tsv)$/i.test(e.file.name)))
                     await this.combine(false, undefined, preserve);
                 else
                     await this.select(this.entries[Math.min(index, this.entries.length - 1)].id);
@@ -241,7 +243,7 @@ export class ProjectManager {
         this.snapshot();
         this.render();
         try {
-            const cad = this.entries.filter(e => /\.(dwg|dxf)$/i.test(e.file.name)), blocks = this.entries.filter(e => /\.(dm|dmx|csv|txt|tsv)$/i.test(e.file.name));
+            const cad = this.entries.filter(e => /\.(dwg|dxf|msr%?)$/i.test(e.file.name)), blocks = this.entries.filter(e => /\.(dm|dmx|csv|txt|tsv)$/i.test(e.file.name));
             for (const e of [...cad, ...blocks])
                 if (!this.docs.has(e.id) && !this.models.has(e.id) && !await this.activate(e))
                     throw Error('No se pudo leer ' + e.file.name);
@@ -569,11 +571,13 @@ export class ProjectManager {
             const declaredUnit=unitKey(doc?.header?.$INSUNITS??doc?.header?.INSUNITS??doc?.units??model?.units);const assignedUnit=measurementSettings.assignments[e.id];
             info.textContent = (e.file.name.split('.').pop() ?? '').toUpperCase() + ' · ' + (declaredUnit?'Unidades declaradas: '+unitDefinitions[declaredUnit].label:assignedUnit?'Unidades asignadas en el proyecto: '+unitDefinitions[assignedUnit].label:'Unidades no declaradas') + ' · ' + (model ? model.count + ' bloques' : doc ? doc.entities.length + ' entidades' : this.infos.has(e.id) ? this.infos.get(e.id).count + ' elementos' : 'Consulta individual') + ' · ' + (e.visible ? 'Visible' : 'Oculto');
             panel.append(info);
+            const msr=doc?.metadata.mxMsrSource as import('./msr-import').MsrReport|undefined;
+            if(msr){const summary=document.createElement('p');summary.textContent=`MSR nativo experimental · ${msr.meshes} malla(s) · ${msr.vertices} vértices · ${msr.triangles} caras. Materiales y atributos propietarios no recuperados. La exportación DXF es parcial; el original se conserva en el proyecto.`;panel.append(summary);}
             if (doc) {
                 const min = doc.header?.EXTMIN ?? doc.header?.$EXTMIN, max = doc.header?.EXTMAX ?? doc.header?.$EXTMAX;
                 const xyz = (p: any) => p && ['x', 'y', 'z'].every(k => Number.isFinite(p[k])) ? [p.x, p.y, p.z] : undefined;
                 const a = xyz(min), b = xyz(max), bounds = document.createElement('p');
-                bounds.textContent = a && b ? 'Límites XYZ declarados: ' + a.join(', ') + ' → ' + b.join(', ') : 'Límites XYZ: no disponibles en los metadatos del lector.';
+                bounds.textContent = msr?.bounds?'Límites XYZ calculados de la malla: '+msr.bounds.min.join(', ')+' → '+msr.bounds.max.join(', '):a && b ? 'Límites XYZ declarados: ' + a.join(', ') + ' → ' + b.join(', ') : 'Límites XYZ: no disponibles en los metadatos del lector.';
                 panel.append(bounds);
             }
             const declared = this.infos.get(e.id)?.bounds;
