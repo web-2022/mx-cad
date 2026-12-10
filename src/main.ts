@@ -272,7 +272,7 @@ async function open(file: File,companions:File[]=[],state?:any) {
     let faceMin=Infinity,faceMax=-Infinity;for(const e of documentModel?.entities??[])if(e.type==='3DFACE'||e.meshFaces){for(const p of (e.meshVertices??e.vertices??e.points??[]) as {z?:number}[]){faceMin=Math.min(faceMin,p.z??0);faceMax=Math.max(faceMax,p.z??0);}}const spatialFaces=faceMax-faceMin>1e-7;modelSpatialFaces=spatialFaces;
     tools?.reset(spatialFaces);
     prepareRegions();
-    if(spatialFaces)setView3D(true);
+    if(spatialFaces||msrReport){setView3D(true);if(msrReport&&!spatialFaces)currentCad3D()?.preset('top');}
     const heights=is3D?currentCad3D()?.heightSummary:heightSummary(worldShapes(documentModel!));workElevation=heights&&Math.abs(heights.max-heights.min)<1e-7?heights.min:undefined;
     el('empty').hidden = true;
     el('filename').textContent = file.name; el('tab').textContent = file.name;
