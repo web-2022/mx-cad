@@ -1,3 +1,5 @@
+import type {DraftBounds, DraftSolid, SolidType} from './drafting-data';
+import {selectionColor} from './selection-style.ts';
 import {measurementValue} from './measurement-units';
 import {draftProjection,draftCapture} from './three-drafting';
 import {renderPixelRatio,type RenderQuality} from './render-quality';
@@ -11,6 +13,10 @@ interface Appearance {mode:Mode;opacity:number;color?:string|null}
 interface Edge {a:P;b:P;n:P;other?:P;owner:number;owners:number[];direction:number}
 export class CadGpuView {
  readonly canvas:HTMLCanvasElement;
+ private draftSolidGroup = new T.Group();
+ private draftBounds?: DraftBounds;
+ private draftSolidSignature = '';
+ private draftSolidGeometries = new Map<SolidType, InstanceType<typeof T.BufferGeometry>>();
  private renderer:any;private scene=new T.Scene();private root=new T.Group();private camera:any;private orbit:any;
  heightSummary:{min:number;max:number;atZero:number}|undefined;
  private selectionObject:any;
@@ -31,7 +37,7 @@ export class CadGpuView {
   this.renderer=new T.WebGLRenderer({antialias:true,preserveDrawingBuffer:true});this.renderer.setPixelRatio(Math.min(devicePixelRatio||1,2));this.renderer.outputColorSpace=T.SRGBColorSpace;this.renderer.toneMapping=T.ACESFilmicToneMapping;this.renderer.toneMappingExposure=.9;this.canvas=this.renderer.domElement;this.canvas.style.cssText='display:block;width:100%;height:100%;touch-action:none';this.canvas.setAttribute('aria-label','Modelo CAD 3D por GPU: superficies y alámbrico');host.append(this.canvas);
   this.camera=new T.OrthographicCamera(-1,1,1,-1,.01,1e9);this.camera.up.set(0,0,1);this.camera.position.set(10,-10,8);
   this.orbit=new OrbitControls(this.camera,this.canvas);this.orbit.enableDamping=false;this.orbit.addEventListener('start',()=>this.interaction());this.orbit.addEventListener('end',()=>this.finishInteraction());this.orbit.mouseButtons.MIDDLE=T.MOUSE.PAN;this.orbit.addEventListener('change',()=>this.queueDraw());
-  this.scene.add(this.root);this.root.add(this.drawGroup);this.scene.add(new T.HemisphereLight(0xffffff,0x485572,1.1));const sun=new T.DirectionalLight(0xffffff,1.8);sun.position.set(1,-2,3);this.scene.add(sun);
+  this.scene.add(this.root);this.root.add(this.drawGroup,this.draftSolidGroup);this.scene.add(new T.HemisphereLight(0xffffff,0x485572,1.1));const sun=new T.DirectionalLight(0xffffff,1.8);sun.position.set(1,-2,3);this.scene.add(sun);
   this.propertiesButton=document.createElement('button');this.propertiesButton.id='surface-properties';this.propertiesButton.className='dock-button';this.propertiesButton.title='Abrir propiedades de representación 3D';this.propertiesButton.innerHTML='<span>◈</span>Aspecto';this.propertiesButton.onclick=()=>{advanced.open=true;document.querySelector('.shell')!.classList.add('has-selection');document.querySelector('.properties .panel-content')?.scrollTo({top:0});};const nav=document.querySelector('.nav-tools');if(nav)nav.insertBefore(this.propertiesButton,nav.children[3]??null);
   this.panel=document.createElement('section');this.panel.className='cad-representation';this.panel.hidden=true;this.panel.innerHTML='<div class="property-heading">REPRESENTACIÓN 3D</div><label>Calidad de navegación <select id="surface-quality"><option value="auto">Automática (rápida al mover)</option><option value="high">Alta</option><option value="fast">Rendimiento</option></select></label><small>La exportación PNG siempre restaura la resolución completa.</small><label>Aplicar a <select id="surface-scope"><option value="all">Modelo completo</option><option value="selected">Entidad seleccionada</option><option value="connected">Conjunto conectado seleccionado</option></select></label><button id="surface-fit-selection" type="button">Ajustar al conjunto seleccionado</button><label><span><input id="surface-isolate" type="checkbox"> Aislar conjunto seleccionado (solo vista)</span></label><label>Modo <select id="surface-mode"><option value="wire">Alámbrico (triangulación)</option><option value="hidden">Líneas ocultas</option><option value="shaded" selected>Sombreado</option><option value="edges">Sombreado con aristas</option><option value="transparent">Transparente</option></select></label><label><span><input id="surface-use-tint" type="checkbox"> Sustituir color solo en el visor</span><input id="surface-tint" type="color" value="#00ff00" aria-label="Color visual temporal"></label><label>Opacidad visual <input id="surface-opacity" type="range" min="0.05" max="1" step="0.05" value="0.35"></label><label>Ángulo de aristas estimadas <input id="surface-angle" type="range" min="1" max="90" value="25"></label><label><span><input id="surface-points" type="checkbox"> Mostrar puntos de referencia</span></label><small>Aristas estimadas por ángulo entre caras; los modos y la opacidad visual no modifican el DXF.</small><div id="surface-stats"></div><div id="surface-detail"></div><details><summary>Avisos de geometría</summary><div id="surface-warnings"></div></details>';
   document.querySelector('.properties .panel-content')!.prepend(this.panel);this.stats=this.panel.querySelector('#surface-stats')!;this.detail=this.panel.querySelector('#surface-detail')!;this.panel.prepend(this.detail);
@@ -86,15 +92,15 @@ export class CadGpuView {
   return {pick:{shape,kind:'entity',world:true},surface:hit.owner};
  }
  private marker:any;
- /** Yellow marker for a picked vertex or segment (surfaces keep their face highlight). */
+ /** Selection marker for a picked vertex or segment (surfaces keep their face highlight). */
  private mark(pick?:Pick){
   if(this.marker){this.root.remove(this.marker);this.marker.geometry.dispose();this.marker.material.dispose();this.marker=undefined;}
   if(!pick||pick.kind==='entity'&&!pick.shape.surface&&pick.shape.points.length>1)return this.markLine(pick);
   const local=(p:P)=>[p.x-this.origin.x,p.y-this.origin.y,(p.z??0)-this.origin.z];
   const g=new T.BufferGeometry();
-  if(pick.kind==='vertex'){const p=pick.shape.surface?pick.shape.surface.points[pick.index!]:pick.shape.nodes[pick.index!];g.setAttribute('position',new T.Float32BufferAttribute(local(p),3));this.marker=new T.Points(g,new T.PointsMaterial({color:0xffee75,size:11,sizeAttenuation:false,depthTest:false}));}
-  else if(pick.kind==='segment'){const n=pick.shape.nodes;g.setAttribute('position',new T.Float32BufferAttribute([...local(n[pick.index!]),...local(n[(pick.index!+1)%n.length])],3));this.marker=new T.LineSegments(g,new T.LineBasicMaterial({color:0xffee75,depthTest:false}));}
-  else if(pick.shape.points.length===1){g.setAttribute('position',new T.Float32BufferAttribute(local(pick.shape.points[0]),3));this.marker=new T.Points(g,new T.PointsMaterial({color:0xffee75,size:11,sizeAttenuation:false,depthTest:false}));}
+  if(pick.kind==='vertex'){const p=pick.shape.surface?pick.shape.surface.points[pick.index!]:pick.shape.nodes[pick.index!];g.setAttribute('position',new T.Float32BufferAttribute(local(p),3));this.marker=new T.Points(g,new T.PointsMaterial({color:selectionColor,size:11,sizeAttenuation:false,depthTest:false}));}
+  else if(pick.kind==='segment'){const n=pick.shape.nodes;g.setAttribute('position',new T.Float32BufferAttribute([...local(n[pick.index!]),...local(n[(pick.index!+1)%n.length])],3));this.marker=new T.LineSegments(g,new T.LineBasicMaterial({color:selectionColor,depthTest:false}));}
+  else if(pick.shape.points.length===1){g.setAttribute('position',new T.Float32BufferAttribute(local(pick.shape.points[0]),3));this.marker=new T.Points(g,new T.PointsMaterial({color:selectionColor,size:11,sizeAttenuation:false,depthTest:false}));}
   else {g.dispose();return;}
   this.marker.renderOrder=101;this.root.add(this.marker);
  }
@@ -102,7 +108,7 @@ export class CadGpuView {
   if(!pick)return;
   const local=(p:P)=>[p.x-this.origin.x,p.y-this.origin.y,(p.z??0)-this.origin.z],pts=pick.shape.points,v:number[]=[];
   for(let i=0;i<pts.length-(pick.shape.closed?0:1);i++)v.push(...local(pts[i]),...local(pts[(i+1)%pts.length]));
-  const g=new T.BufferGeometry();g.setAttribute('position',new T.Float32BufferAttribute(v,3));this.marker=new T.LineSegments(g,new T.LineBasicMaterial({color:0xffee75,depthTest:false}));this.marker.renderOrder=101;this.root.add(this.marker);
+  const g=new T.BufferGeometry();g.setAttribute('position',new T.Float32BufferAttribute(v,3));this.marker=new T.LineSegments(g,new T.LineBasicMaterial({color:selectionColor,depthTest:false}));this.marker.renderOrder=101;this.root.add(this.marker);
  }
  isDraftEntityVisible(entity:import('./vendor/cad/core/types').CadEntity){
   return this.isolated===undefined||this.surfaces.some((surface,i)=>surface.entity===entity&&this.visible(i));
@@ -145,7 +151,73 @@ export class CadGpuView {
 
  private hit(x:number,y:number){const r=this.canvas.getBoundingClientRect();if(x<r.left||x>r.right||y<r.top||y>r.bottom)return;this.camera.updateMatrixWorld();const ray=new T.Raycaster();ray.setFromCamera(new T.Vector2((x-r.left)/r.width*2-1,1-(y-r.top)/r.height*2),this.camera);return this.index.hit(ray.ray.origin,ray.ray.direction,i=>this.visible(i));}
  private pickLine(x:number,y:number):{shape:Shape;distance:number}|undefined{const r=this.canvas.getBoundingClientRect(),ray=new T.Raycaster();ray.params.Line.threshold=(this.camera.right-this.camera.left)/this.camera.zoom/r.width*8;ray.params.Points.threshold=ray.params.Line.threshold;ray.setFromCamera(new T.Vector2((x-r.left)/r.width*2-1,1-(y-r.top)/r.height*2),this.camera);const hit=ray.intersectObjects([this.lines,this.points]).find((h:any)=>h.object.visible);if(!hit)return;const index=hit.object===this.lines&&this.lines.geometry.index?this.lines.geometry.index.getX(hit.index??0):hit.index??0;const shape=this.lineSources[(hit.object===this.points?this.pointOwners:this.lineOwners)[index]];return shape?{shape,distance:hit.distance}:undefined;}
- draftProject(p:{x:number;y:number;z:number}){return draftProjection(this.camera,this.canvas,[this.origin.x,this.origin.y,this.origin.z],p);}
+ private solidGeometry(type: SolidType) {
+  let geometry=this.draftSolidGeometries.get(type);
+  if(geometry)return geometry;
+  switch(type){
+   case 'SPHERE': geometry=new T.SphereGeometry(1,48,32);break;
+   case 'CUBE': geometry=new T.BoxGeometry(1,1,1);break;
+   case 'CYLINDER': geometry=new T.CylinderGeometry(1,1,1,64).rotateX(Math.PI/2);break;
+   case 'CONE': geometry=new T.ConeGeometry(1,1,64).rotateX(Math.PI/2);break;
+  }
+  this.draftSolidGeometries.set(type,geometry);
+  return geometry;
+ }
+ setDraftGeometry(solids: DraftSolid[], bounds?: DraftBounds, recenter=false) {
+  if(!this.doc && bounds && (recenter || !this.draftBounds)){
+   const {min,max}=bounds;
+   this.origin={x:(min.x+max.x)/2,y:(min.y+max.y)/2,z:(min.z+max.z)/2};
+  }
+  this.draftBounds=bounds;
+  const signature=JSON.stringify([this.origin,solids]);
+  if(signature===this.draftSolidSignature)return;
+  this.draftSolidSignature=signature;
+  for (const mesh of this.draftSolidGroup.children) mesh.material.dispose();
+  this.draftSolidGroup.clear();
+  for (const {id,type,center,dimensions,color} of solids) {
+   // Light in camera coordinates keeps the gradient legible from every view.
+   const material = new T.ShaderMaterial({
+    uniforms:{baseColor:{value:new T.Color(color)}},
+    vertexShader:`
+     varying vec3 solidNormal;
+     void main() {
+      solidNormal = normalize(normalMatrix * normal);
+      gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0);
+     }
+    `,
+    fragmentShader:`
+     uniform vec3 baseColor;
+     varying vec3 solidNormal;
+     void main() {
+      vec3 normal = normalize(solidNormal);
+      float light = max(dot(normal, normalize(vec3(-0.55, 0.65, 0.9))), 0.0);
+      vec3 shaded = mix(0.24 * baseColor, baseColor, light);
+      vec3 lit = mix(shaded, vec3(1.0), 0.27 * pow(light, 4.0));
+      gl_FragColor = vec4(lit, 1.0);
+      #include <colorspace_fragment>
+     }
+    `
+   });
+   const mesh = new T.Mesh(this.solidGeometry(type),material);
+   mesh.userData.draftSolidId = id;
+   mesh.position.set(center.x-this.origin.x,center.y-this.origin.y,center.z-this.origin.z);
+   mesh.scale.set(dimensions.x,dimensions.y,dimensions.z);
+   this.draftSolidGroup.add(mesh);
+  }
+  this.queueDraw();
+ }
+ pickDraftSolid(x:number,y:number):string|undefined {
+  if(!this.draftSolidGroup.children.length)return;
+  const bounds=this.canvas.getBoundingClientRect(),ray=new T.Raycaster();
+  this.camera.updateMatrixWorld();
+  ray.setFromCamera(new T.Vector2((x-bounds.left)/bounds.width*2-1,1-(y-bounds.top)/bounds.height*2),this.camera);
+  this.draftSolidGroup.updateMatrixWorld(true);
+  const hit=ray.intersectObjects(this.draftSolidGroup.children,false)[0];
+  if(!hit)return;
+  const cadHit=this.hit(x,y);
+  if(!cadHit || hit.distance<=cadHit.distance)return hit.object.userData.draftSolidId;
+ }
+ draftProject(p:{x:number;y:number;z:number}){return draftProjection(this.camera,this.canvas,[this.origin.x,this.origin.y,this.origin.z],p,false);}
  draftCapture(x:number,y:number,mode:string,z:number){
   if(mode==='face'){
    const hit=this.hit(x,y);
@@ -155,7 +227,7 @@ export class CadGpuView {
   return draftCapture(this.camera,this.canvas,this.scene,[this.origin.x,this.origin.y,this.origin.z],x,y,mode,z);
  }
  cursorPoint(x:number,y:number){const hit=this.hit(x,y);return hit?{x:hit.point.x+this.origin.x,y:hit.point.y+this.origin.y,z:(hit.point.z??0)+this.origin.z}:undefined;}
- private highlight(){if(this.selectionObject){this.root.remove(this.selectionObject);this.selectionObject.geometry.dispose();this.selectionObject.material.dispose();this.selectionObject=undefined;}if(this.selected===undefined)return;const r=this.ranges[this.selected],g=new T.BufferGeometry();g.setAttribute('position',new T.BufferAttribute(this.positions.slice(r.start*3,(r.start+r.count)*3),3));g.setIndex(Array.from({length:r.count},(_,i)=>i));const m=new T.MeshBasicMaterial({color:0xffdf55,transparent:true,opacity:.4,side:T.DoubleSide,depthTest:false});this.selectionObject=new T.Mesh(g,m);this.selectionObject.renderOrder=100;this.root.add(this.selectionObject);}
+ private highlight(){if(this.selectionObject){this.root.remove(this.selectionObject);this.selectionObject.geometry.dispose();this.selectionObject.material.dispose();this.selectionObject=undefined;}if(this.selected===undefined)return;const r=this.ranges[this.selected],g=new T.BufferGeometry();g.setAttribute('position',new T.BufferAttribute(this.positions.slice(r.start*3,(r.start+r.count)*3),3));g.setIndex(Array.from({length:r.count},(_,i)=>i));const m=new T.MeshBasicMaterial({color:selectionColor,transparent:true,opacity:.4,side:T.DoubleSide,depthTest:false});this.selectionObject=new T.Mesh(g,m);this.selectionObject.renderOrder=100;this.root.add(this.selectionObject);}
  private selectionDetail(){
   const selected=this.selected;
   const surface=selected===undefined?undefined:this.surfaces[selected];
@@ -208,7 +280,10 @@ export class CadGpuView {
  setState(s:{position:number[];target:number[];zoom:number;[key:string]:any}){if(s.up)this.camera.up.fromArray(s.up);for(const key of ['left','right','top','bottom','near','far'])if(Number.isFinite(s[key]))this.camera[key]=s[key];this.camera.position.fromArray(s.position);this.orbit.target.fromArray(s.target);this.camera.zoom=s.zoom;this.camera.updateProjectionMatrix();this.orbit.update();this.queueDraw();}
  setInteractionMode(mode:'select'|'pan'|'orbit'){this.action=mode;this.orbit.enableRotate=mode==='orbit';this.orbit.mouseButtons.LEFT=mode==='pan'?T.MOUSE.PAN:mode==='select'?null:T.MOUSE.ROTATE;}
  preset(view:string){const directions:Record<string,number[]>={top:[0,0,1],front:[0,-1,0],side:[1,0,0],iso:[1,-1,.8]},d=directions[view]??directions.iso;this.camera.position.set(...d).normalize().multiplyScalar(this.radius()*3);this.camera.up.set(0,0,1);if(view==='top')this.camera.up.set(0,1,0);this.orbit.target.set(0,0,0);this.fit();}
- private radius(){let radius=1;for(let i=0;i<this.positions.length;i+=3)radius=Math.max(radius,Math.hypot(this.positions[i],this.positions[i+1],this.positions[i+2]));if(this.lines?.geometry.boundingSphere===null)this.lines.geometry.computeBoundingSphere();if(this.points?.geometry.boundingSphere===null)this.points.geometry.computeBoundingSphere();return Math.max(radius,this.lines?.geometry.boundingSphere?.radius??0,this.points?.geometry.boundingSphere?.radius??0);}
+ private radius(){let radius=1;if(this.draftBounds){
+  const {min,max}=this.draftBounds;
+  radius=Math.max(radius,Math.hypot(...(['x','y','z'] as const).map(axis=>Math.max(Math.abs(min[axis]-this.origin[axis]),Math.abs(max[axis]-this.origin[axis])))));
+ }for(let i=0;i<this.positions.length;i+=3)radius=Math.max(radius,Math.hypot(this.positions[i],this.positions[i+1],this.positions[i+2]));if(this.lines?.geometry.boundingSphere===null)this.lines.geometry.computeBoundingSphere();if(this.points?.geometry.boundingSphere===null)this.points.geometry.computeBoundingSphere();return Math.max(radius,this.lines?.geometry.boundingSphere?.radius??0,this.points?.geometry.boundingSphere?.radius??0);}
  fit(){const radius=this.radius();this.camera.near=Math.max(radius/10000,.001);this.camera.far=radius*100;this.camera.zoom=1;const aspect=this.host.clientWidth/Math.max(this.host.clientHeight,1);const h=radius*1.15/Math.min(aspect,1);this.camera.left=-h*aspect;this.camera.right=h*aspect;this.camera.top=h;this.camera.bottom=-h;this.camera.updateProjectionMatrix();this.orbit.target.set(0,0,0);if(this.camera.position.length()<radius*2)this.camera.position.normalize().multiplyScalar(radius*3);this.orbit.update();this.queueDraw();}
  fitFile(id:string){const box=new T.Box3();for(const s of [...this.surfaces,...this.lineSources])if(s.entity?.mxProjectId===id)for(const p of s.points)box.expandByPoint(new T.Vector3(p.x-this.origin.x,p.y-this.origin.y,(p.z??0)-this.origin.z));if(box.isEmpty()){this.fit();return;}const center=box.getCenter(new T.Vector3()),radius=Math.max(box.getSize(new T.Vector3()).length()/2,.001),direction=this.camera.position.clone().sub(this.orbit.target).normalize();this.orbit.target.copy(center);this.camera.position.copy(center).addScaledVector(direction,radius*3);const aspect=this.host.clientWidth/this.host.clientHeight,h=radius*1.15/Math.min(aspect,1);this.camera.left=-h*aspect;this.camera.right=h*aspect;this.camera.top=h;this.camera.bottom=-h;this.camera.zoom=1;this.camera.updateProjectionMatrix();this.orbit.update();this.queueDraw();}
  fitSelection(){if(this.selected===undefined)return;const root=this.components[this.selected],box=new T.Box3();for(let i=0;i<this.surfaces.length;i++)if(this.components[i]===root)for(const p of this.surfaces[i].points)box.expandByPoint(new T.Vector3(p.x-this.origin.x,p.y-this.origin.y,(p.z??0)-this.origin.z));if(box.isEmpty())return;const center=box.getCenter(new T.Vector3()),radius=Math.max(box.getSize(new T.Vector3()).length()/2,.001),direction=this.camera.position.clone().sub(this.orbit.target).normalize();this.orbit.target.copy(center);this.camera.position.copy(center).addScaledVector(direction,radius*3);const aspect=this.host.clientWidth/this.host.clientHeight,h=radius*1.15/Math.min(aspect,1);this.camera.left=-h*aspect;this.camera.right=h*aspect;this.camera.top=h;this.camera.bottom=-h;this.camera.zoom=1;this.camera.updateProjectionMatrix();this.orbit.update();this.queueDraw();}
@@ -223,5 +298,5 @@ export class CadGpuView {
  private finishInteraction(){clearTimeout(this.settle);this.settle=window.setTimeout(()=>{this.settle=0;this.moving=false;this.applyQuality();this.queueDraw();},160);}
  draw(full=true){this.applyQuality(full);const started=performance.now();if(this.frame){cancelAnimationFrame(this.frame);this.frame=0;}if(this.destroyed||!this.host.clientWidth||!this.host.clientHeight)return;this.renderer.render(this.scene,this.camera);this.metrics.frames++;this.metrics.lastFrameMs=performance.now()-started;this.metrics.drawCalls=this.renderer.info.render.calls;const inverse=this.camera.quaternion.clone().invert(),axes:any={};for(const [key,v]of [['x',[1,0,0]],['y',[0,1,0]],['z',[0,0,1]]] as const){const p=new T.Vector3(...v).applyQuaternion(inverse);axes[key]={x:p.x,y:p.y};}this.host.parentElement?.dispatchEvent(new CustomEvent('mx:axes',{detail:axes}));}
  private release(){this.selected=undefined;this.highlight();this.mark();this.clearRepresent();for(const o of [this.lines,this.points])if(o){o.geometry.dispose();o.material.dispose();this.root.remove(o);}this.lines=undefined;this.points=undefined;this.ranges=[];this.edges=[];this.edgeCache.clear();this.index=new TriangleIndex([]);this.sharedPosition=undefined;this.sharedNormal=undefined;this.sharedColor=undefined;}
- destroy(){cancelAnimationFrame(this.projectAppearanceFrame);clearTimeout(this.settle);this.destroyed=true;if(this.frame)cancelAnimationFrame(this.frame);this.release();this.orbit.dispose();this.observer.disconnect();this.renderer.dispose();this.renderer.forceContextLoss();this.canvas.remove();this.panel.remove();this.propertiesButton.remove();}
+ destroy(){cancelAnimationFrame(this.projectAppearanceFrame);clearTimeout(this.settle);this.destroyed=true;if(this.frame)cancelAnimationFrame(this.frame);this.release();for(const mesh of this.draftSolidGroup.children)mesh.material.dispose();for(const geometry of this.draftSolidGeometries.values())geometry.dispose();this.orbit.dispose();this.observer.disconnect();this.renderer.dispose();this.renderer.forceContextLoss();this.canvas.remove();this.panel.remove();this.propertiesButton.remove();}
 }

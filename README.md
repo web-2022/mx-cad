@@ -101,14 +101,32 @@ Lectura local de DM heredado compatible, bloques GPU con dimensiones reales, fil
 
 ### Archivos de dibujo y proyecto portátil
 
-La barra superior permite guardar y abrir `.mxproject`. Estos paquetes incluyen
+En el menú **Proyecto**, **Nuevo proyecto** permite nombrar y guardar un proyecto
+vacío o empezar con **Crear sin guardar**. **Abrir proyecto** restaura un archivo `.mxproject` y **Guardar proyecto** permite elegir el nombre y
+la ubicación si el navegador ofrece un selector de guardado. En los demás casos,
+el archivo se descarga con el nombre indicado. Si el selector da permiso de
+escritura, los siguientes guardados de esa sesión actualizan el mismo archivo,
+también al abrirlo desde **Abrir proyecto**. Cuando el navegador solo permite
+descargas, los siguientes guardados descargan una copia con el nombre elegido.
+**Cargar archivos** incorpora
+planos y modelos al proyecto actual. Estos paquetes incluyen
 copias de los archivos importados, referencias y ajustes, además de los archivos
 de dibujo nuevos. El límite de archivos originales sigue siendo 128 MiB. También
 se admite un proyecto que contenga únicamente dibujos nuevos.
 
-En **Dibujar**, Punto y Línea permiten marcar posiciones en Model o en una vista
-espacial. **Ingresar coordenadas** acepta Este=X, Norte=Y y Elevación=Z en las
-unidades del dibujo, sin transformación geográfica automática. Sin snap se usa
+En **Dibujar** puedes crear puntos, líneas, polígonos, rectángulos, cuadrados,
+circunferencias y figuras 3D sombreadas (esfera, cubo, cilindro y cono).
+En DXF, estas figuras 3D se exportan como contornos alámbricos. Marca los puntos
+con el mouse o usa
+**Ingresar coordenadas…** para elegir la figura y escribir o pegar filas X/Y/Z.
+Puedes marcar su origen o centro en el visor sin perder los valores escritos.
+La circunferencia admite centro y radio, centro y diámetro, o centro y punto
+del borde. El formulario pide las dimensiones de cada figura. Cierra un polígono con
+**clic derecho**, **Enter** o **Cerrar polígono**. Selecciona una figura y usa **Editar coordenadas
+y medidas…** para cambiarla. Las coordenadas se interpretan en las unidades
+de visualización y se guardan en las unidades originales del dibujo. Al iniciar
+un trazo se activa **Snap punto** si no has elegido otro modo de captura. Si
+no hay un vértice cercano, el clic coloca el punto libremente. Sin snap se usa
 el plano XY a la elevación indicada. En 3D, Cara requiere una intersección real;
 Puntos y Línea capturan vértices y aristas de la cara triangular bajo el cursor,
 dentro de una tolerancia de pantalla. No se inventa una posición cuando falta
@@ -162,7 +180,7 @@ trasladar a otra capa o eliminar el contenido. `0`, `Defpoints` y capas de Xrefs
 están protegidas. Los botones ↶/↷ Capas deshacen/rehacen estas operaciones;
 son independientes del historial de dibujo y del historial de colores.
 Las operaciones se guardan en el proyecto y se aplican a una copia DXF ASCII al
-usar Guardar como; el DWG original no se sobrescribe. Las definiciones de bloques
+usar **Guardar DXF como…**; el DWG original no se sobrescribe. Las definiciones de bloques
 pueden afectar a todas sus instancias. Las referencias externas no se editan.
 
 La selección normal resalta la entidad completa sin grips de vértices. Para

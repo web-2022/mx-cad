@@ -24,9 +24,9 @@ function edgeTopology(geometry:any) {
  return edges;
 }
 
-export function draftProjection(camera:any,canvas:HTMLCanvasElement,origin:number[],p:DraftPoint){
+export function draftProjection(camera:any,canvas:HTMLCanvasElement,origin:number[],p:DraftPoint,clipDepth=true){
  const v=new T.Vector3(p.x-origin[0],p.y-origin[1],p.z-origin[2]).project(camera),r=canvas.getBoundingClientRect();
- return Math.abs(v.z)>1?undefined:{x:r.left+(v.x+1)*r.width/2,y:r.top+(1-v.y)*r.height/2};
+ return clipDepth&&Math.abs(v.z)>1?undefined:{x:r.left+(v.x+1)*r.width/2,y:r.top+(1-v.y)*r.height/2};
 }
 export function draftCapture(camera:any,canvas:HTMLCanvasElement,scene:any,origin:number[],x:number,y:number,mode:string,z:number,blockCandidate?:any){
  const r=canvas.getBoundingClientRect(),ray=new T.Raycaster();

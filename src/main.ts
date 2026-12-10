@@ -3,7 +3,7 @@ import {installTerrain} from './terrain-ui';
 import {patchDxfLayerOperations} from './dxf-layer-edits';
 import {LayerPanel} from './layer-panel';
 import {layerOperations,replayLayerOperations} from './cad-layers';
-import {draftStore} from './drafting-data';
+import {defaultDrawingColor, draftStore, visibleDraftBounds, visibleDraftSolids} from './drafting-data';
 import {installMeasurementUI,setMeasurementSource,measurementNumber,measurementValue,displayUnit} from './measurement-units';
 import {cadDxfSources} from './cad-dxf-scope';
 import {installDrafting} from './drafting';
@@ -94,16 +94,23 @@ const viewer = new CadViewer({
   workerTimeoutMs: 120000,
   renderer: 'canvas2d',
   loaders: [new LayerAwareDxfLoader()],
-  canvasOptions: { background: '#111d31', foreground: '#e4ebf3', contrastMode: 'adaptive', showUnsupportedMarkers: true },
+  canvasOptions: { background: '#f4f5f7', foreground: '#192844', contrastMode: 'adaptive', showUnsupportedMarkers: true },
   onLoadProgress(progress) { el('progress-text').textContent = `Abriendo plano… ${progress.percent ?? ''}${progress.percent != null ? '%' : ''}`; },
   onViewChange(event) { if(bim||selectedSheet||is3D)return; const zoom = Math.round(zoomReferenceScale ? event.view.scale / zoomReferenceScale * 100 : event.zoomPercent); el('coordinates').textContent = `ZOOM ${zoom}%  •  LOCAL`; el('zoom-label').textContent = `${zoom}%`; tools?.redraw(); }
 });
 
 function currentCad3D():View3D|undefined{return view3D;}
 function worldShapes(doc:CadDocument){return shapesFromDocument(doc,{world3D:true}).map(s=>({...s,color:s.entity?resolveCadColor({...s.entity,layer:s.layer},doc):undefined}));}
-function updateWireInfo(){const z=view3D?.heightSummary,fmt=(n:number)=>n.toLocaleString('es-PE',{maximumFractionDigits:3});el('wire-info').textContent=z?`Alturas Z: ${fmt(z.min)} a ${fmt(z.max)} · ${z.atZero} trazos en Z=0 · unidades del archivo · GPU`:'Sin geometría 3D compatible';}
+function updateWireInfo(){
+ const z=view3D?.heightSummary,fmt=(n:number)=>n.toLocaleString('es-PE',{maximumFractionDigits:3});
+ el('wire-info').textContent=z
+  ? `Alturas Z: ${fmt(z.min)} a ${fmt(z.max)} · ${z.atZero} trazos en Z=0 · unidades del archivo · GPU`
+  : 'Vista 3D de los dibujos del proyecto';
+}
 function setView3D(enabled: boolean,refresh=true) {
-  if(enabled && !documentModel)return;
+  const solids=enabled?visibleDraftSolids():[];
+  const bounds=enabled?visibleDraftBounds(solids):undefined;
+  if(enabled && !documentModel && !bounds)return;
   if(selectedSheet){if(enabled)selectSpace('model');else return;}
   if(enabled && !view3D){try{view3D=new View3D(el('viewer-3d'));view3D.background(document.querySelector('.shell')!.classList.contains('light-view'));}catch(error){notice('No se pudo iniciar WebGL2. La vista Model 2D sigue disponible. '+String(error),true);return;}}
   is3D=enabled;view3D?.setVisible(enabled);el('wire-info').hidden=!enabled;
@@ -121,8 +128,12 @@ function setView3D(enabled: boolean,refresh=true) {
   if(dock){dock.hidden=false;dock.inert=!!controller;}
   el('drawing-region').hidden=enabled||regions.length<2;
   if(enabled){
-    const count=view3D!.setDocument(documentModel!);updateWireInfo();
-    notice(count?'Vista 3D por GPU. Las caras compatibles se sombrean; consulta Representación 3D y sus avisos. ACIS y objetos sin teselación pueden faltar.':'Este archivo no contiene líneas o polilíneas compatibles con la vista 3D.',!count);
+    const count=documentModel?view3D!.setDocument(documentModel,false):0;
+    view3D!.setDraftGeometry(solids,bounds,true);
+    view3D!.preset('iso');
+    updateWireInfo();
+    if(documentModel)notice(count||bounds?'Vista 3D por GPU. Las caras compatibles se sombrean; consulta Representación 3D y sus avisos. ACIS y objetos sin teselación pueden faltar.':'Este archivo no contiene geometría compatible con la vista 3D.',!count&&!bounds);
+    else el('notice').hidden=true;
   }else {if(sourceStyleDirty&&documentModel){const state=viewer.renderer.getViewState();viewer.renderer.setDocument(documentModel);viewer.renderer.setViewState(state);sourceStyleDirty=false;}viewer.resize();if(refresh)tools?.refresh();const m=documentModel?.savedView?.sceneTransform;drawAxes(el<SVGSVGElement & HTMLElement>('axis-indicator'),m&&documentModel?.savedView?.sceneTransformApplied!==false?{x:{x:m.a,y:m.b},y:{x:m.c,y:m.d},z:{x:0,y:0}}:topAxes);}
   navigation?.refresh();
 }
@@ -169,7 +180,10 @@ function controls() {
   el<HTMLButtonElement>('save-as').disabled=!active||locked||!!documentModel?.metadata.mxProjectComposite;
   el('layout-tabs').inert=locked;
   el('new-layer-form').inert=!!documentModel?.metadata.mxProjectComposite||!!bim;
+  el<HTMLButtonElement>('project-trigger').disabled = locked;
   el<HTMLButtonElement>('clear').disabled = locked;
+  el<HTMLButtonElement>('open-project-top').disabled = locked;
+  el<HTMLButtonElement>('save-project-top').disabled = locked || !project?.hasContent;
   el<HTMLButtonElement>('open').disabled = locked;
   navigation?.refresh();
 }
@@ -340,6 +354,49 @@ el('panel-toggle').onclick = () => {
   el('panel-toggle').setAttribute('aria-pressed', String(hidden));
   requestAnimationFrame(() => viewer.resize());
 };
+const compactLayout=matchMedia('(max-width: 1050px)');
+const condensedToolbar=matchMedia('(max-width: 780px)');
+const workspaceShell=document.querySelector<HTMLElement>('.shell')!;
+function compactPanel(panel?: 'files' | 'properties') {
+  for (const name of ['files','properties'] as const) {
+    workspaceShell.classList.toggle('compact-'+name,name===panel);
+    el('compact-'+name).setAttribute('aria-expanded',String(name===panel));
+  }
+}
+for (const [name,collapse] of [['files','collapse-left'],['properties','collapse-right']] as const) {
+  const button=el('compact-'+name);
+  button.onclick=()=>{
+    workspaceShell.classList.remove('workspace-maximized');
+    el('maximize').setAttribute('aria-pressed','false');
+    compactPanel(button.getAttribute('aria-expanded')==='true'?undefined:name);
+  };
+  el(collapse).addEventListener('click',event=>{
+    if(!compactLayout.matches)return;
+    event.stopImmediatePropagation();
+    compactPanel();
+    button.focus();
+  },true);
+}
+compactLayout.addEventListener('change',()=>compactPanel());
+const moreTools=el('more-tools'),extraTools=el('extra-tools');
+function showExtraTools(open:boolean) {
+  moreTools.setAttribute('aria-expanded',String(open));
+  extraTools.classList.toggle('extra-tools-open',open);
+}
+moreTools.onclick=()=>showExtraTools(moreTools.getAttribute('aria-expanded')!=='true');
+condensedToolbar.addEventListener('change',()=>showExtraTools(false));
+document.addEventListener('pointerdown',event=>{
+  if(condensedToolbar.matches && event.target instanceof Node &&
+     !extraTools.contains(event.target) && !moreTools.contains(event.target))showExtraTools(false);
+});
+window.addEventListener('keydown',event=>{
+  if(event.key!=='Escape'||document.querySelector('dialog[open]'))return;
+  if(compactLayout.matches){
+    const openPanel=workspaceShell.classList.contains('compact-files')?'files':workspaceShell.classList.contains('compact-properties')?'properties':undefined;
+    if(openPanel){compactPanel();el('compact-'+openPanel).focus();}
+  }
+  if(condensedToolbar.matches&&moreTools.getAttribute('aria-expanded')==='true'){showExtraTools(false);moreTools.focus();}
+});
 function setBackground(light: boolean) {
   bim?.background(light);
   view3D?.background(light);
@@ -384,19 +441,22 @@ viewport.addEventListener('dragleave', e => { if (!viewport.contains(e.relatedTa
 viewport.addEventListener('drop', e => { e.preventDefault(); viewport.classList.remove('dragging'); const files=Array.from(e.dataTransfer?.files??[]);if(files.length)openFiles(files); });
 window.addEventListener('keydown', e => {
   if(e.key==='Escape'){const canvas=navigationAdapter().canvas;if(pointerActive)canvas.dispatchEvent(new PointerEvent('pointercancel',{pointerId:activePointer,bubbles:true}));pointerActive=false;if(canvas.hasPointerCapture(activePointer))canvas.releasePointerCapture(activePointer);if(el('viewport').hasPointerCapture(activePointer))el('viewport').releasePointerCapture(activePointer);tools?.escape();view3D?.escape();paperView?.escape();bim?.escape();const n=el('notice');if(!n.classList.contains('error'))n.hidden=true;}
-  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'o') { e.preventDefault(); selectFile(); }
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
+    e.preventDefault();
+    if (!document.querySelector('dialog[open]')) el('save-project-top').click();
+  } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'o') { e.preventDefault(); selectFile(); }
   else if (!(e.target instanceof HTMLInputElement) && (active||!!bim) && !controller && e.key.toLowerCase() === 'f') navigation?.change(()=>fitDrawing());
 });
 tools = new CadTools(viewer, {
   activeLayer: () => activeLayer,
   visible: name => { const layer = layersForView().find(layer => layer.name === name); return layer?.isVisible !== false && !layer?.isFrozen; },
-  color: name => { const color = layersForView().find(layer => layer.name === name)?.color; return typeof color === 'string' ? color : '#f39c1c'; },
+  color: name => { const color = layersForView().find(layer => layer.name === name)?.color; return typeof color === 'string' ? color : defaultDrawingColor; },
   layers: () => [...sessionLayers.values()],
-  created: name => { if (!layersForView().some(layer => layer.name === name)) sessionLayers.set(name, { name, color: '#f39c1c', isVisible: true }); renderLayers(); }
+  created: name => { if (!layersForView().some(layer => layer.name === name)) sessionLayers.set(name, { name, color: defaultDrawingColor, isVisible: true }); renderLayers(); }
 });
 function navigationAdapter():NavigationAdapter {
   const context=bim?'bim':selectedSheet?'paper':is3D?'wire':'model';
-  const enabled=!!(active||bim)&&!controller&&!projectBusy&&!el('viewport').classList.contains('file-view-hidden');
+  const enabled=!!(active||bim||is3D||draftStore.files.some(file=>file.visible&&file.entities.length>0))&&!controller&&!projectBusy&&!el('viewport').classList.contains('file-view-hidden');
   if(bim)return {key:fileRevision+':bim',revision:fileRevision,context,enabled,canvas:bim.canvas,state:()=>bim!.getState(),restore:s=>bim!.setState(s),zoom:f=>bim!.zoom(f),fit:()=>bim!.fit(),window:b=>bim!.zoomWindow(b),setMode:m=>bim!.setInteractionMode(m),preset:v=>bim!.preset(v)};
   if(selectedSheet&&paperView)return {key:fileRevision+':paper:'+selectedSheet.id,revision:fileRevision,context,enabled,canvas:paperView.canvas,state:()=>paperView!.getState(),restore:s=>paperView!.setState(s),zoom:f=>paperView!.zoom(f),fit:()=>paperView!.fit(),window:b=>paperView!.zoomWindow(b),setMode:m=>paperView!.setInteractionMode(m)};
   if(is3D&&view3D)return {key:fileRevision+':wire',revision:fileRevision,context,enabled,canvas:view3D.canvas,state:()=>view3D!.getState(),restore:s=>view3D!.setState(s),zoom:f=>view3D!.zoom(f),fit:()=>view3D!.fit(),window:b=>view3D!.zoomWindow(b),setMode:m=>view3D!.setInteractionMode(m),preset:v=>{if(v==='top'&&!view3D!.metrics.triangles)setView3D(false);else view3D!.preset(v);}};
@@ -510,11 +570,25 @@ const draftingCadFiles=()=>bim&&'draftCadFiles' in bim
  }))
  : documentModel?[{doc:documentModel,name:currentName,visible:draftVisibleCad}]:[];
 installTerrain(draftingCadFiles,openFiles,()=>!controller&&!projectBusy);
+extraTools.append(el('terrain-open'));
+window.addEventListener('mx:draftchange',()=>{
+ if(!is3D||!view3D)return;
+ const solids=visibleDraftSolids();
+ view3D.setDraftGeometry(solids,visibleDraftBounds(solids));
+});
+viewport.addEventListener('mx:draftsolidcreated',()=>{
+  if(bim || selectedSheet)return;
+  // The navigation command also updates its active preset and fits the new solid.
+  el('nav-iso').click();
+});
 installDrafting({
  otherFiles:()=>project.visibleFileNames(),
  selectCad:(p,additive)=>tools?.selectAt(p.x,p.y,additive),
+ deleteSessionSelection:()=>tools?.deleteSelectedDrawings()??false,
  enabled:()=>!controller&&!projectBusy&&!selectedSheet&&!el('viewport').classList.contains('file-view-hidden'),
  project:projectDraftPoint,
+ solidOnCanvas:()=>is3D&&!bim,
+ pickSolid:(p)=>is3D&&!bim?view3D?.pickDraftSolid(p.x,p.y):undefined,
  cadSources:(scope,selected,inFrame)=>{
   const native=tools?.selectedEntity();
   const entities=new Set(selected);
@@ -534,8 +608,7 @@ installDrafting({
  ),
  capture:(x,y,mode,z)=>{const view=bim??(is3D?view3D:undefined);if(view)return view.draftCapture(x,y,mode,z);return tools!.draftCapture(x,y,mode,z);}
 });
-const drawMenu=el('draw-menu') as HTMLDetailsElement;drawMenu.addEventListener('pointerenter',()=>drawMenu.open=true);drawMenu.addEventListener('pointerleave',()=>{if(!drawMenu.contains(document.activeElement))drawMenu.open=false;});
-el('save-project-top').onclick=()=>el('project-save').click();el('open-project-top').onclick=()=>el('project-open').click();
+const drawMenu=el('draw-menu') as HTMLDetailsElement;drawMenu.addEventListener('pointerenter',event=>{if(event.pointerType==='mouse')drawMenu.open=true;});drawMenu.addEventListener('pointerleave',event=>{if(event.pointerType==='mouse'&&!drawMenu.contains(document.activeElement))drawMenu.open=false;});
 
 viewport.addEventListener('mx:draftselect',()=>{tools?.clearSelection();bim?.escape();view3D?.escape();project?.entitySelection();});
 

@@ -8,6 +8,21 @@ import { blockBounds } from './mixed-coordinates';
 import { sheetsOf } from './drawing-spaces';
 import { combineCad } from './project-cad';
 import type { CadDocument } from './vendor/cad/core/types';
+type SaveDestination = {name: string; requestPermission?(options:{mode:'readwrite'}):Promise<PermissionState>; createWritable(): Promise<{write(data: string): Promise<void>; close(): Promise<void>; abort(): Promise<void>}>};
+type SavePicker = (options: {
+    id: string;
+    suggestedName: string;
+    types: {description: string; accept: Record<string, string[]>}[];
+}) => Promise<SaveDestination>;
+type OpenDestination = SaveDestination & {getFile():Promise<File>};
+type OpenPicker = (options:{id:string;types:{description:string;accept:Record<string,string[]>}[]})=>Promise<OpenDestination[]>;
+const projectFileTypes=[{description:'Proyecto MX CAD',accept:{'application/json':['.mxproject']}}];
+
+function projectFilename(value: string) {
+    const base = value.trim().replace(/\.mxproject$/i, '').trim().replace(/[. ]+$/, '');
+    return base && !/[<>:"/\\|?*\x00-\x1f]/.test(base) ? base + '.mxproject' : undefined;
+}
+
 interface Adapter {
     locked?(busy:boolean):void;
     open(file: File, companions: File[], state: any): Promise<boolean>;
@@ -42,6 +57,9 @@ export class ProjectManager {
     private infoCache = new WeakMap<Blocks, string>();
     private selected?: string;
     private saved = '';
+    private projectName = 'proyecto.mxproject';
+    private saveDestination?: SaveDestination;
+    private downloadName?: string;
     get activeFileId(){return this.active;}
     measurementSceneContext(){if(!this.composite)return undefined;const entries=this.entries.filter(e=>e.visible&&(this.docs.has(e.id)||this.models.has(e.id))),units=entries.map(e=>{const d=this.docs.get(e.id);return unitKey(d?.header?.$INSUNITS??d?.header?.INSUNITS??d?.units??this.models.get(e.id)?.units)??measurementSettings.assignments[e.id];});const common=units.length&&units.every(u=>u&&u===units[0])?units[0]:undefined;return{id:'scene:'+entries.map(e=>e.id).join(','),unit:common,name:'Vista conjunta · '+(common?unitDefinitions[common].label:'unidades no declaradas o incompatibles'),blocked:!common};}
     private busy = false;
@@ -50,11 +68,10 @@ export class ProjectManager {
     private docs = new Map<string, CadDocument>();
     private models = new Map<string, Blocks>();
     constructor(private adapter: Adapter) {
-        document.getElementById('project-menu')!.onclick = () => { if(this.busy)return;this.render(); (document.getElementById('project-dialog') as HTMLDialogElement).showModal(); };
-        document.getElementById('project-close')!.onclick = () => this.close();
         window.addEventListener('mx:draftchange',()=>this.render(false));
-        document.getElementById('project-save')!.onclick = () => void this.save();
-        document.getElementById('project-open')!.onclick = () => { this.close(); document.getElementById('project-input')!.click(); };
+        document.getElementById('save-project-top')!.onclick = () => void this.save();
+        this.installMenu();
+        document.getElementById('open-project-top')!.onclick = () => void this.openProject();
         (document.getElementById('project-input') as HTMLInputElement).onchange = e => {
             const input = e.target as HTMLInputElement, f = input.files?.[0];
             input.value = '';
@@ -67,7 +84,46 @@ export class ProjectManager {
         document.getElementById('expand-right')!.onclick = () => { document.querySelector('.shell')!.classList.remove('right-collapsed', 'panels-hidden'); document.getElementById('panel-toggle')!.setAttribute('aria-pressed', 'false'); document.getElementById('expand-right')!.hidden = true; };
         this.render();
     }
-    private close() { (document.getElementById('project-dialog') as HTMLDialogElement).close(); }
+    private installMenu() {
+        const menu = document.getElementById('project-menu')!;
+        const trigger = document.getElementById('project-trigger') as HTMLButtonElement;
+        const actions = document.getElementById('project-actions')!;
+        const show = (open: boolean) => {
+            actions.hidden = !open;
+            trigger.setAttribute('aria-expanded', String(open));
+        };
+        menu.addEventListener('pointerenter', event => {
+            if (event.pointerType === 'mouse') show(!trigger.disabled);
+        });
+        menu.addEventListener('pointerleave', event => {
+            if (event.pointerType === 'mouse' && !actions.contains(document.activeElement)) show(false);
+        });
+        trigger.onclick = event => show(event.pointerType === 'mouse' || actions.hidden);
+        actions.addEventListener('click', event => {
+            if (event.target instanceof HTMLButtonElement) {
+                trigger.focus();
+                show(false);
+            }
+        }, {capture:true});
+        menu.addEventListener('focusout', event => {
+            if (!menu.contains(event.relatedTarget as Node | null)) show(false);
+        });
+        document.addEventListener('pointerdown', event => {
+            if (!menu.contains(event.target as Node)) show(false);
+        });
+        menu.addEventListener('keydown', event => {
+            if (event.key === 'Escape' && !actions.hidden) {
+                event.stopPropagation();
+                trigger.focus();
+                show(false);
+            } else if (event.key === 'ArrowDown' && event.target === trigger) {
+                event.preventDefault();
+                show(true);
+                actions.querySelector<HTMLButtonElement>('button:not(:disabled)')?.focus();
+            }
+        });
+    }
+    get hasContent() { return this.entries.length > 0 || draftStore.files.length > 0; }
     private snapshot() {
         if (this.composite) {
             this.compositeState = JSON.parse(JSON.stringify(this.adapter.capture().state));
@@ -98,7 +154,7 @@ export class ProjectManager {
             e.resources.push(file);
         }
     }
-    reset() { draftStore.files=[];draftStore.activeId=undefined;window.dispatchEvent(new Event('mx:drafts-restored'));
+    reset() { this.saveDestination = undefined; this.downloadName = undefined; draftStore.files=[];draftStore.activeId=undefined;window.dispatchEvent(new Event('mx:drafts-restored'));
         this.entries = []; this.active = undefined; this.selected = undefined; this.composite = false; this.compositeState = null; this.docs.clear(); this.models.clear(); this.infos.clear(); this.render(); }
     async add(files: File[]) {
         if (this.busy)
@@ -124,7 +180,6 @@ export class ProjectManager {
             return;
         }
         this.busy = true;
-        this.close();
         this.snapshot();
         const previousIDs = new Set(this.entries.map(e => e.id)), captured = this.adapter.capture().state, previousScene = this.composite ? structuredClone(this.compositeState) : captured?.worldOrigin ? structuredClone(captured) : undefined, previousActive = this.active;
         try {
@@ -190,7 +245,6 @@ export class ProjectManager {
         if (!e)
             return;
         this.busy = true;
-        this.close();
         this.render();
         try {
             await this.activate(e);if(/\.(dwg|dxf|msr%?)$/i.test(e.file.name))e.expanded=true;
@@ -238,7 +292,6 @@ export class ProjectManager {
             this.adapter.notice('Los archivos DM grandes se consultan individualmente por sectores.',true);
             return false;
         }
-        this.close();
         this.busy = true;
         this.snapshot();
         this.render();
@@ -290,33 +343,116 @@ export class ProjectManager {
         const state = this.adapter.capture().state;
         void this.combine(false, id, state);
     }
-    private async save() {
-        if (this.busy || (!this.entries.length&&!draftStore.files.length))
-            return;
-        this.busy = true;
-        this.snapshot();
-        this.render();
+    private askDownloadName() {
+        const dialog = document.getElementById('save-project-dialog') as HTMLDialogElement;
+        const form = dialog.querySelector('form')!;
+        const input = document.getElementById('project-name') as HTMLInputElement;
+        input.value = this.projectName.replace(/\.mxproject$/i, '');
+        input.setCustomValidity('');
+        input.oninput = () => input.setCustomValidity('');
+        return new Promise<string | undefined>(resolve => {
+            let name: string | undefined;
+            dialog.addEventListener('close', () => resolve(name), {once:true});
+            document.getElementById('cancel-project-save')!.onclick = () => dialog.close();
+            form.onsubmit = event => {
+                event.preventDefault();
+                name = projectFilename(input.value);
+                if (!name) {
+                    input.setCustomValidity('Escribe un nombre válido para el archivo.');
+                    input.reportValidity();
+                    return;
+                }
+                dialog.close();
+            };
+            dialog.showModal();
+            input.select();
+        });
+    }
+    private async pickDestination(suggestedName: string) {
+        const picker = (window as Window & {showSaveFilePicker?: SavePicker}).showSaveFilePicker;
         try {
-            const text = await writeProject(this.entries, this.active, this.adapter.light(), this.composite, this.composite ? this.compositeState : null, { measurements:measurementSettings, drawings: draftStore.files, activeDrawing: draftStore.activeId??null, selected: this.selected??null, rightCollapsed: document.querySelector('.shell')!.classList.contains('right-collapsed'), leftCollapsed: document.querySelector('.shell')!.classList.contains('left-collapsed') }), url = URL.createObjectURL(new Blob([text], { type: 'application/json' })), a = document.createElement('a');
-            a.href = url;
-            a.download = 'proyecto.mxproject';
-            a.click();
-            setTimeout(() => URL.revokeObjectURL(url), 1000);
+            return await picker?.call(window, {
+                id: 'mx-cad-project',
+                suggestedName,
+                types: projectFileTypes
+            });
+        } catch (error) {
+            if (!(error instanceof DOMException && error.name === 'SecurityError')) throw error;
+        }
+    }
+    private async writeProjectFile(text: string, name: string, destination?: SaveDestination) {
+        if (destination) {
+            const writer = await destination.createWritable();
+            try {
+                await writer.write(text);
+                await writer.close();
+            } catch (error) {
+                await writer.abort().catch(() => {});
+                throw error;
+            }
+            return;
+        }
+        const url = URL.createObjectURL(new Blob([text], {type:'application/json'}));
+        const link = document.createElement('a');
+        link.href = url;
+        link.download = name;
+        link.click();
+        setTimeout(() => URL.revokeObjectURL(url), 1000);
+    }
+    private async save(): Promise<'saved' | 'downloaded' | undefined> {
+        if (this.busy || !this.hasContent) return;
+        this.busy = true;
+        try {
+            this.render();
+            const destination = this.saveDestination ?? await this.pickDestination(this.projectName);
+            if(destination?.requestPermission && await destination.requestPermission({mode:'readwrite'})!=='granted')
+                throw new DOMException('Permiso de escritura rechazado.', 'NotAllowedError');
+            const name = destination?.name ?? this.downloadName ?? await this.askDownloadName();
+            if (!name) return;
+            this.snapshot();
+            const text = await writeProject(this.entries, this.active, this.adapter.light(), this.composite, this.composite ? this.compositeState : null, { measurements:measurementSettings, drawings: draftStore.files, activeDrawing: draftStore.activeId??null, selected: this.selected??null, rightCollapsed: document.querySelector('.shell')!.classList.contains('right-collapsed'), leftCollapsed: document.querySelector('.shell')!.classList.contains('left-collapsed') });
+            await this.writeProjectFile(text, name, destination);
+            this.projectName = name;
+            this.saveDestination = destination;
+            this.downloadName = destination?undefined:name;
             this.saved = this.fingerprint();
-            this.adapter.notice('Proyecto descargado con sus archivos originales y ajustes locales. Puede contener información privada; compártelo solo si corresponde.');
-        }
-        catch (error) {
-            this.adapter.notice(String(error), true);
-        }
-        finally {
+            this.adapter.notice(destination ? 'Proyecto guardado: ' + name : 'Descarga iniciada: ' + name + ' · copia del proyecto');
+            return destination ? 'saved' : 'downloaded';
+        } catch (error) {
+            if (this.saveDestination && error instanceof DOMException &&
+                ['NotAllowedError', 'NotFoundError', 'SecurityError'].includes(error.name)) {
+                this.saveDestination = undefined;
+                this.adapter.notice('No se pudo escribir en el archivo anterior. Pulsa Guardar proyecto para elegir de nuevo la ubicación.', true);
+            } else if (!(error instanceof DOMException && error.name === 'AbortError')) {
+                this.adapter.notice(String(error), true);
+            }
+        } finally {
             this.busy = false;
             this.render();
         }
     }
-    async load(file: File) {
+    private async openProject() {
+        if(this.busy)return;
+        const picker=(window as Window & {showOpenFilePicker?:OpenPicker}).showOpenFilePicker;
+        if(picker){
+            try {
+                const [destination]=await picker.call(window,{id:'mx-cad-project',types:projectFileTypes});
+                if(destination)await this.load(await destination.getFile(),destination);
+                return;
+            }catch(error){
+                if(error instanceof DOMException && error.name==='AbortError')return;
+                if(!(error instanceof DOMException && error.name==='SecurityError')){
+                    this.adapter.notice(String(error),true);
+                    return;
+                }
+            }
+        }
+        document.getElementById('project-input')!.click();
+    }
+    async load(file: File, destination?: SaveDestination) {
         if (this.busy)
             return;
-        if (!await this.confirmReplace())
+        if (!await this.confirmReplace('Abrir proyecto'))
             return;
         this.busy = true;
         this.snapshot();
@@ -356,6 +492,9 @@ export class ProjectManager {
             }
             restoreMeasurementSettings(restoredMeasurements);window.dispatchEvent(new Event('mx:unitschange'));draftStore.files=restoredDrafts;draftStore.activeId=restoredDrafts.find(d=>d.id===p.ui?.activeDrawing)?.id;window.dispatchEvent(new Event('mx:drafts-restored'));
             this.saved = this.fingerprint();
+            this.projectName = file.name;
+            this.saveDestination = destination;
+            this.downloadName = undefined;
         }
         catch (error) {
             this.entries = previous.entries;
@@ -392,34 +531,100 @@ export class ProjectManager {
         }
     }
     private fingerprint() { this.snapshot(); return JSON.stringify([measurementSettings,draftStore.files,draftStore.activeId,this.entries.map(e => ({ id: e.id, label: e.label, visible: e.visible, opacity: e.opacity, color: e.color, state: e.state }))]); }
-    private async confirmReplace() {
-        if ((!this.entries.length&&!draftStore.files.length) || this.fingerprint() === this.saved)
-            return true;
+    private askBeforeReplacing(title: string, downloaded = false) {
         const dialog = document.getElementById('new-project-dialog') as HTMLDialogElement;
-        const action = await new Promise<string>(resolve => {
+        document.getElementById('replace-project-title')!.textContent = title;
+        document.getElementById('replace-project-message')!.textContent = downloaded
+            ? 'Comprueba que el archivo .mxproject se haya guardado antes de continuar.'
+            : 'El proyecto actual contiene cambios sin guardar.';
+        return new Promise<string>(resolve => {
             dialog.oncancel = () => resolve('cancel');
-            for (const button of dialog.querySelectorAll<HTMLButtonElement>('[data-new]'))
-                button.onclick = () => { dialog.close(); resolve(button.dataset.new!); };
+            for (const button of dialog.querySelectorAll<HTMLButtonElement>('[data-new]')) {
+                const action = button.dataset.new!;
+                button.hidden = action !== 'cancel' && (downloaded ? action !== 'continue' : action === 'continue');
+                button.onclick = () => { dialog.close(); resolve(action); };
+            }
             dialog.showModal();
         });
-        if (action === 'cancel')
+    }
+    private async confirmReplace(title: string) {
+        if (!this.hasContent || this.fingerprint() === this.saved)
+            return true;
+        const action = await this.askBeforeReplacing(title);
+        if (action === 'discard')
+            return true;
+        if (action !== 'save')
             return false;
-        if (action === 'save') {
-            await this.save();
-            return this.fingerprint() === this.saved;
-        }
-        return true;
+
+        const previousSave = this.saved;
+        const result = await this.save();
+        if (result !== 'downloaded')
+            return result === 'saved';
+        if (await this.askBeforeReplacing(title, true) === 'continue')
+            return true;
+        this.saved = previousSave;
+        return false;
+    }
+    private askNewProject() {
+        const dialog = document.getElementById('create-project-dialog') as HTMLDialogElement;
+        const form = dialog.querySelector('form')!;
+        const input = document.getElementById('new-project-name') as HTMLInputElement;
+        input.value = '';
+        input.setCustomValidity('');
+        input.oninput = () => input.setCustomValidity('');
+        return new Promise<{name: string} | 'temporary' | undefined>(resolve => {
+            const finish = (choice?: {name: string} | 'temporary') => {
+                dialog.close();
+                resolve(choice);
+            };
+            dialog.oncancel = () => resolve(undefined);
+            document.getElementById('cancel-create-project')!.onclick = () => finish();
+            document.getElementById('create-temporary-project')!.onclick = () => finish('temporary');
+            form.onsubmit = event => {
+                event.preventDefault();
+                const name = projectFilename(input.value);
+                if (name) finish({name});
+                else {
+                    input.setCustomValidity('Escribe un nombre válido para el archivo.');
+                    input.reportValidity();
+                }
+            };
+            dialog.showModal();
+        });
     }
     async newProject() {
-        if (this.busy || !await this.confirmReplace())
-            return;
-        this.adapter.clear();
-        this.reset();
-        this.saved = '';
+        if (this.busy || !await this.confirmReplace('Nuevo proyecto')) return;
+        const choice = await this.askNewProject();
+        if (!choice) return;
+        this.busy = true;
+        this.render();
+        try {
+            let name = 'proyecto.mxproject';
+            let destination: SaveDestination | undefined;
+            if (choice !== 'temporary') {
+                destination = await this.pickDestination(choice.name);
+                name = destination?.name ?? choice.name;
+                const text = await writeProject([], undefined, this.adapter.light());
+                await this.writeProjectFile(text, name, destination);
+            }
+            this.adapter.clear();
+            this.reset();
+            this.projectName = name;
+            this.saveDestination = destination;
+            this.downloadName = choice!=='temporary'&&!destination?name:undefined;
+            this.saved = '';
+            if (choice !== 'temporary') {
+                this.adapter.notice(destination ? 'Proyecto creado: ' + name : 'Proyecto creado. Descarga iniciada: ' + name);
+            }
+        } catch (error) {
+            if (!(error instanceof DOMException && error.name === 'AbortError')) this.adapter.notice(String(error), true);
+        } finally {
+            this.busy = false;
+            this.render();
+        }
     }
     private inspect(e: ProjectEntry) { this.adapter.inspect?.(); this.selected = e.id; document.querySelector('.shell')!.classList.add('has-selection', 'has-project-selection'); this.render(false); }
     render(rebuildTree = true) {
-        this.adapter.locked?.(this.busy);
         const host = document.getElementById('project-tree')!;
         const layerEditor=document.getElementById('cad-edit-tools')!;
         if(rebuildTree){document.querySelector('.sidebar')!.append(layerEditor);host.replaceChildren();}
@@ -638,13 +843,12 @@ export class ProjectManager {
             note.textContent = 'El nombre mostrado y la visibilidad son ajustes del proyecto. El archivo original no se modifica. Los controles de filtros pertenecen al modelo activo indicado.';
             panel.append(note);
         }
-        document.getElementById('project-count')!.textContent = String(this.entries.length+draftStore.files.length);
         document.getElementById('stat-files')!.textContent = String(this.entries.length+draftStore.files.length);
         document.getElementById('file-count')!.textContent = (this.entries.length+draftStore.files.length) + ' archivo(s) en proyecto';
-        (document.getElementById('project-save') as HTMLButtonElement).disabled = this.busy || !this.entries.length&&!draftStore.files.length;
-        (document.getElementById('project-open') as HTMLButtonElement).disabled = this.busy;
-        (document.getElementById('save-project-top') as HTMLButtonElement).disabled=(document.getElementById('project-save') as HTMLButtonElement).disabled;
-        (document.getElementById('open-project-top') as HTMLButtonElement).disabled=this.busy;
+        const saveButton = document.getElementById('save-project-top')!;
+        saveButton.textContent = this.saveDestination || this.downloadName ? 'Guardar proyecto' : 'Guardar proyecto…';
+        saveButton.title = this.saveDestination ? 'Actualizar ' + this.saveDestination.name : this.downloadName ? 'Descargar una copia con el nombre ' + this.downloadName : 'Elegir dónde guardar el proyecto';
+        this.adapter.locked?.(this.busy);
     }
     visibleFileNames() { return this.entries.filter(e=>e.visible).map(e=>e.label??e.file.name); }
     entitySelection(detail?: any) { this.selected = this.entries.some(e => e.id === detail?.fileID) ? detail.fileID : undefined; this.render(false); if (detail) {
