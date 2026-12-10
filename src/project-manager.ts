@@ -777,12 +777,12 @@ export class ProjectManager {
             info.textContent = (e.file.name.split('.').pop() ?? '').toUpperCase() + ' · ' + (declaredUnit?'Unidades declaradas: '+unitDefinitions[declaredUnit].label:assignedUnit?'Unidades asignadas en el proyecto: '+unitDefinitions[assignedUnit].label:'Unidades no declaradas') + ' · ' + (model ? model.count + ' bloques' : doc ? doc.entities.length + ' entidades' : this.infos.has(e.id) ? this.infos.get(e.id).count + ' elementos' : 'Consulta individual') + ' · ' + (e.visible ? 'Visible' : 'Oculto');
             panel.append(info);
             const msr=doc?.metadata.mxMsrSource as import('./msr-import').MsrReport|undefined;
-            if(msr){const summary=document.createElement('p');summary.textContent=`MSR nativo experimental · ${msr.meshes} malla(s) · ${msr.vertices} vértices · ${msr.triangles} caras. Materiales y atributos propietarios no recuperados. La exportación DXF es parcial; el original se conserva en el proyecto.`;panel.append(summary);}
+            if(msr){const summary=document.createElement('p');summary.textContent=`MSR nativo experimental · ${msr.meshes} malla(s) · ${msr.curves??0} curva(s) (${msr.closedCurves??0} cerradas) · ${msr.vertices} vértices · ${msr.triangles} caras. Materiales y atributos propietarios no recuperados. La exportación DXF es parcial; el original se conserva en el proyecto.`;panel.append(summary);}
             if (doc) {
                 const min = doc.header?.EXTMIN ?? doc.header?.$EXTMIN, max = doc.header?.EXTMAX ?? doc.header?.$EXTMAX;
                 const xyz = (p: any) => p && ['x', 'y', 'z'].every(k => Number.isFinite(p[k])) ? [p.x, p.y, p.z] : undefined;
                 const a = xyz(min), b = xyz(max), bounds = document.createElement('p');
-                bounds.textContent = msr?.bounds?'Límites XYZ calculados de la malla: '+msr.bounds.min.join(', ')+' → '+msr.bounds.max.join(', '):a && b ? 'Límites XYZ declarados: ' + a.join(', ') + ' → ' + b.join(', ') : 'Límites XYZ: no disponibles en los metadatos del lector.';
+                bounds.textContent = msr?.bounds?'Límites XYZ calculados de la geometría: '+msr.bounds.min.join(', ')+' → '+msr.bounds.max.join(', '):a && b ? 'Límites XYZ declarados: ' + a.join(', ') + ' → ' + b.join(', ') : 'Límites XYZ: no disponibles en los metadatos del lector.';
                 panel.append(bounds);
             }
             const declared = this.infos.get(e.id)?.bounds;

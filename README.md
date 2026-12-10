@@ -7,7 +7,7 @@ Aplicación de escritorio para Windows que permite visualizar planos **DWG y DXF
 ## Funciones
 
 - Abrir un archivo o arrastrarlo al visor.
-- Importación experimental nativa de superficies triangulares MineSight/MinePlan `.msr`, con original conservado en el proyecto. Polígonos y polilíneas MSR aún no compatibles: [alcance y limitaciones](docs/minesight-msr.md).
+- Importación experimental nativa de superficies triangulares y curvas MineSight/MinePlan `.msr`, con referencias verificadas y original conservado en el proyecto: [alcance y limitaciones](docs/minesight-msr.md).
 - Vista 2D con zoom, desplazamiento y ajuste a pantalla.
 - Vista 3D alámbrica de líneas, puntos, arcos y polilíneas compatibles, con coordenadas Z originales.
 - Giro, desplazamiento, zoom y vistas isométrica, superior y frontal en 3D.
