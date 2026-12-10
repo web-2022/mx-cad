@@ -12,6 +12,9 @@ export function readMsr(bytes:Uint8Array):MsrResult{
  const records:RecordBlock[]=[],view=new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength);
  for(let at=0;at<bytes.length;){
   const offset=at,type=bytes[at++],width=type&15,kind=type>>4;
+  // An empty free slot is encoded as a single zero byte. Group consecutive
+  // slots without interpreting stale/free bytes as geometry or allocating a node per byte.
+  if(type===0){while(at<bytes.length&&bytes[at]===0)at++;records.push({offset,type,data:offset,end:at,allocated:false});if(records.length>1000000)throw Error('Demasiados registros MSR.');continue;}
   if(width<1||width>4||kind>1||at+width>bytes.length)throw Error(`Registro MSR no compatible en la posición ${offset}.`);
   let size=0;for(let j=0;j<width;j++)size=size*256+bytes[at++];
   const end=offset+1+size;

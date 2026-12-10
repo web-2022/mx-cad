@@ -4,7 +4,7 @@ Se pueden cargar recursos `.msr` mediante **Cargar archivos**, selección múlti
 
 ## Compatible
 
-Perfil binario de recursos con cabecera y arquitectura verificadas, un único origen de precisión, listas de vértices float32 y caras triangulares explícitas. El lector comprueba los límites de los registros, ignora las asignaciones libres del contenedor, valida coordenadas e índices y rechaza caras no triangulares o perfiles ambiguos. El procesamiento se ejecuta en un worker local cancelable y tiene límites explícitos de tamaño y geometría.
+Perfil binario de recursos con cabecera y arquitectura verificadas, un único origen de precisión, listas de vértices float32 y caras triangulares explícitas. El lector comprueba los límites de los registros, ignora las asignaciones libres del contenedor (incluidas las ranuras vacías codificadas con bytes cero), valida coordenadas e índices y rechaza caras no triangulares o perfiles ambiguos. El procesamiento se ejecuta en un worker local cancelable y tiene límites explícitos de tamaño y geometría.
 
 Los datos de la malla se conservan como coordenadas float64: el contenedor usa X, vertical, Norte; la escena utiliza Este=X, Norte=Y, elevación=Z y aplica el origen float64 del recurso. No se centra cada archivo por separado. No se declara un sistema geográfico ni se reproyectan coordenadas.
 
