@@ -4,25 +4,25 @@ Se pueden cargar recursos `.msr` mediante **Cargar archivos**, selección múlti
 
 ## Compatible
 
-Perfil binario de recursos con cabecera y arquitectura verificadas, un único origen de precisión, listas de vértices float32 y caras triangulares explícitas. El lector comprueba los límites de los registros, ignora las asignaciones libres del contenedor (incluidas las ranuras vacías codificadas con bytes cero), valida coordenadas e índices y rechaza caras no triangulares o perfiles ambiguos. El procesamiento se ejecuta en un worker local cancelable y tiene límites explícitos de tamaño y geometría.
+Perfil binario de recursos con cabecera y arquitectura verificadas, un único origen de precisión, listas de vértices float32 y caras triangulares explícitas. Las listas se resuelven desde el directorio de recursos: los fragmentos se ordenan por su clave numérica y se concatenan antes de interpretar coordenadas o índices; un fragmento puede cortar una terna XYZ. El lector comprueba los límites de los registros, ignora las asignaciones libres del contenedor (incluidas las ranuras vacías codificadas con bytes cero), valida coordenadas e índices y rechaza caras no triangulares o perfiles ambiguos. El procesamiento se ejecuta en un worker local cancelable y tiene límites explícitos de tamaño y geometría.
 
-Las curvas utilizan las tablas nativas de nombres, esquemas y recursos. Se recorren únicamente las listas de coordenadas referenciadas por propiedades `polyline` (abiertas) y `polygon` (cerradas), conservando el orden de los puntos y las etiquetas de plano como capas. No se deducen conexiones por cercanía ni por posición física de los buffers. Se admiten valores empaquetados de 8, 16 y 32 bits y planos horizontales con normal Z positiva; otras variantes se rechazan expresamente.
+Las curvas utilizan las tablas nativas de nombres, esquemas y recursos. Se recorren únicamente las listas de coordenadas referenciadas por propiedades `polyline` (abiertas) y `polygon` (cerradas), conservando el orden de los puntos y las etiquetas de plano como capas. No se deducen conexiones por cercanía ni por posición física de los buffers. Se admiten valores empaquetados de 1, 2, 4, 8, 16 y 32 bits con la longitud final declarada y planos horizontales con normal Z positiva; otras variantes se rechazan expresamente.
 
-Los datos de la geometría se conservan como coordenadas float64: el contenedor usa X, vertical, Norte; la escena utiliza Este=X, Norte=Y, elevación=Z y aplica el origen float64 del recurso. No se centra cada archivo por separado. No se declara un sistema geográfico ni se reproyectan coordenadas.
+Los datos de la geometría se conservan como coordenadas float64: el contenedor usa X, vertical, Norte; la escena utiliza Este=X, Norte=Y, elevación=Z y aplica el origen float64 del recurso. Los orígenes locales son reversibles; no se desplazan los datos para forzar coincidencias entre archivos. No se declara un sistema geográfico ni se reproyectan coordenadas.
 
 Las unidades no se deducen del tamaño de los números: se conservan sin escalar y se pueden asignar explícitamente en **General → Unidades y medición**. Las mallas utilizan la navegación, selección, capas y apariencia CAD existentes. Propiedades identifica el perfil experimental y muestra cantidades y límites calculados.
 
 ## Limitaciones
 
-- No se admiten todas las variantes de curvas: valores empaquetados por debajo de 8 bits, planos con orientación no verificada, recursos mixtos o jerarquías ambiguas se rechazan. Puntos sueltos, barrenos, modelos de bloques y otros objetos MSR siguen sin implementarse.
+- No se admiten todas las variantes de curvas: planos con orientación no verificada, recursos mixtos o jerarquías ambiguas se rechazan. Puntos sueltos, barrenos, modelos de bloques y otros objetos MSR siguen sin implementarse.
 - Solo se admite el perfil y arquitectura de las muestras binarias verificadas. No se promete compatibilidad con todas las versiones de MinePlan/MineSight.
-- Materiales, estilos, visibilidad nativa, atributos propietarios, identificadores y nombres internos de los objetos no se recuperan. Se conservan el nombre del archivo y las etiquetas verificadas de plano; los identificadores DXF son derivados. La apariencia inicial de la malla es la del visor; los colores se pueden modificar mediante las herramientas existentes.
+- Se recuperan el color RGB uniforme de cara y el nombre del objeto cuando sus referencias y codificación pertenecen al perfil verificado. Materiales, texturas, visibilidad nativa, colores por cara y otros atributos propietarios pueden no recuperarse. Se conservan el nombre del archivo y las etiquetas verificadas de plano; los identificadores DXF son derivados. El color uniforme verificado se usa con opacidad inicial completa; la iluminación puede diferir del programa de origen. los colores se pueden modificar mediante las herramientas existentes.
 - No se escriben archivos MSR. **Guardar como DXF** produce una exportación parcial de la geometría compatible y sus cambios, con advertencia previa. Los identificadores DXF se generan para esa representación; no son identificadores nativos MSR.
 - La validación interna de coordenadas y caras no certifica equivalencia visual con el programa original. Se necesita una referencia DXF o captura del mismo recurso para confirmar esa comparación.
 
 ## Originales y variantes `.msr%`
 
-Guardar y abrir `.mxproject` conserva el archivo MSR original, sus acompañantes y los ajustes del visor. El DXF de representación se genera localmente y no sustituye al original. Se mantiene el límite de 128 MiB de archivos fuente del formato de proyecto.
+Guardar y abrir `.mxproject` conserva el archivo MSR original, sus acompañantes y los ajustes del visor. Los recursos pequeños utilizan un DXF derivado local, sin sustituir el original. Las mallas grandes utilizan buffers indexados de GPU y cámara ortográfica sin generar ese DXF intermedio. Se mantiene el límite de 128 MiB de archivos fuente del formato de proyecto.
 
 Si se seleccionan juntos un `.msr` y un `.msr%` homónimos, se carga el `.msr` y se conserva la variante como acompañante dentro del proyecto, evitando superponer versiones. Un `.msr%` se puede seleccionar por separado; se procesa como una variante del recurso y no se supone idéntico al principal.
 
@@ -31,3 +31,11 @@ La implementación del lector es local, sin servicios externos ni dependencias n
 ## Validación de curvas
 
 La comparación privada entre un MSR de curvas y su exportación DXF verificó 62 polilíneas, 133 710 vértices, 35 cierres y 27 curvas abiertas. Coincidieron todas las coordenadas y el orden de los puntos, con elevaciones de 670 a 930. Esta comprobación no certifica colores, estilos ni otras versiones del formato. Las pruebas públicas construyen directorios sintéticos con buffers sin referencia, referencias libres o ausentes, pertenencia incorrecta y ciclos.
+
+## Mallas fragmentadas y vista indexada
+
+Las mallas grandes conservan todos los vértices y triángulos compatibles, sin reducir detalle para facilitar la carga. Los buffers GPU usan un origen local reversible y comparten coordenadas entre lotes de caras; cada lote conserva sus índices originales. Se recupera el RGB uniforme declarado, sin pintar el modelo con un color supuesto a partir de una captura. Las pruebas sintéticas incluyen fragmentos en orden físico inverso, claves 10/11 anteriores a 2, ternas XYZ e índices partidos entre fragmentos, relleno de bits, referencias ausentes y buffers libres.
+
+La vista indexada admite órbita, selección, propiedades, color temporal, restauración del color original, alámbrico, opacidad y PNG. Los ajustes de apariencia y el MSR original se conservan al guardar/reabrir el proyecto. Los ajustes CAD de proyectos creados con la representación antigua se conservan por separado; no se reaplican cambios por índices de la antigua malla parcial.
+
+Por ahora estas mallas grandes se consultan individualmente: los demás archivos permanecen en el árbol, pero no se superponen en esa vista. Su exportación a DXF no está disponible; las exportaciones de trazos de sesión advierten que no incluyen la malla MSR. No se promete escritura MSR ni compatibilidad universal con otros tipos de objetos MinePlan. Los límites de lectura siguen siendo 128 MiB, un millón de vértices y dos millones de triángulos, con rechazo explícito al excederlos.

@@ -448,3 +448,9 @@ h1,h2,h3,h4,h5,h6,small,select,textarea{font-size:var(--ui-text)}
 .viewer-bottom #cursor-coordinates{flex:1;min-width:0;line-height:1.25;max-height:2.5em;overflow:auto}
 .viewer-bottom>span:last-child{flex-shrink:0}
 @media(max-width:780px){.viewer-bottom{height:48px;min-height:48px}}
+
+.msr-appearance{display:grid;gap:10px;margin-top:14px}
+.msr-appearance label{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.msr-appearance label:has(input[type=checkbox]){justify-content:flex-start}
+.msr-appearance p{font-size:13px;line-height:1.45;margin:0}
+.msr-appearance input[type=range]{max-width:150px}

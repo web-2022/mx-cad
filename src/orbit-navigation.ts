@@ -27,6 +27,7 @@ export class OrbitNavigation {
  selection(){const p=this.o.selection();if(!p)return false;this.point=p.clone();this.mode='fixed';this.source='selection';this.picking=false;this.shown=true;this.changed();return true;}
  reset(){const p=this.o.center();this.point=p?.clone();this.mode='auto';this.source='visible';this.picking=false;this.shown=true;this.changed();}
  framed(){if(this.mode==='auto'){this.point=undefined;this.source='visible';}this.picking=false;this.o.draw();}
+ setVertical(axis:any){this.o.vertical.copy(axis).normalize();}
  setRotation(mode:OrbitRotation){this.rotation=mode;this.changed();}
  private down(e:PointerEvent){
   if(e.pointerType==='touch'){this.o.controls.enableRotate=this.action==='orbit';return;}

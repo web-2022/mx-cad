@@ -3,8 +3,8 @@
  */
 export interface MsrRecord {offset:number;data:number;end:number;allocated:boolean}
 export interface MsrCurve {positions:Float64Array;closed:boolean;name:string;pointRecord:number;resourceId:number}
-export function readMsrCurves(bytes:Uint8Array,records:MsrRecord[]):{curves:MsrCurve[];origin:number[]}{
- const fail=(reason:string):never=>{throw Error('MSR de polígonos o polilíneas no compatible: '+reason);};
+export function readMsrResource(bytes:Uint8Array,records:MsrRecord[]){
+ const fail=(reason:string):never=>{throw Error('Recurso MSR no compatible: '+reason);};
  const live=new Map(records.filter(r=>r.allocated).map(r=>[r.offset,bytes.subarray(r.data,r.end)]));
  const block=(offset:number)=>live.get(offset)??fail('referencia a un registro ausente o libre.');
  const reader=(b:Uint8Array,start=0)=>({b,i:start,n(){if(this.i>=b.length)fail('tabla truncada.');const width=b[this.i++]&15;if(width>4||this.i+width>b.length)fail('entero de tabla inválido.');let value=0;for(let j=0;j<width;j++)value=value*256+b[this.i++];return value;},end(){if(this.i!==b.length)fail('estructura de tabla no reconocida.');}});
@@ -33,9 +33,10 @@ export function readMsrCurves(bytes:Uint8Array,records:MsrRecord[]):{curves:MsrC
  for(let j=0;j<resourceCount;j++){const key=v.n(),parent=v.n(),offset=v.n();if(parent>j)fail('jerarquía de recursos no verificada.');block(offset);resources.push({id:j+1,kind:key&255,schema:Math.floor(key/256),parent,offset});}v.end();
  const resource=(id:number)=>resources[id-1]??fail('identificador de recurso inexistente.');
  const packed=(b:Uint8Array,count?:number)=>{
-  const code=b[0]&15;if(code<3||code>5)fail('ancho de valores no soportado.');const bits=2**code;
-  const length=count??Math.floor((b.length-1)*8/bits);if(length>1000000||Math.ceil(length*bits/8)!==b.length-1)fail('longitud de valores no válida.');
-  const out:number[]=[];for(let j=0;j<length;j++){let value=0;for(let k=0;k<bits;k++){const bit=j*bits+k;value=value*2+((b[1+(bit>>3)]>>(7-(bit&7)))&1);}out.push(value);}return out;
+  if(!b.length)fail('valores vacíos.');const code=b[0]&7;if(code>5)fail('ancho de valores no soportado.');const bits=2**code,last=b[0]>>3;
+  if(last>7)fail('cabecera de valores no compatible.');const bitCount=(b.length-1)*8-(last?8-last:0),length=count??bitCount/bits;
+  if(!Number.isInteger(length)||length<0||length>1000000||length*bits!==bitCount)fail('longitud de valores no válida.');
+  const out:number[]=[];for(let j=0;j<length;j++){let value=0;if(bits<8){const at=j*bits;value=(b[1+(at>>3)]>>(at&7))&((1<<bits)-1);}else for(let k=0;k<bits/8;k++)value=value*256+b[1+j*bits/8+k];out.push(value);}return out;
  };
  const dict=(r:Resource)=>{
   const properties=schemas.get(r.schema);if(r.kind!==1||!properties)fail('se esperaba un diccionario conocido.');const values=packed(block(r.offset),properties!.length);
@@ -43,8 +44,14 @@ export function readMsrCurves(bytes:Uint8Array,records:MsrRecord[]):{curves:MsrC
  };
  const roots=resources.filter(r=>r.kind===1&&schemas.get(r.schema)?.some(p=>p.name==='dorigin'&&p.type===10));
  if(roots.length!==1)fail('se requiere un único origen de precisión explícito.');
- const geometry=roots[0],geo=dict(geometry),originBytes=block(geo.get('dorigin')!.value);if(originBytes.length!==24)fail('origen de precisión inválido.');
+ const geometry=roots[0],geo=dict(geometry);const architecture=geo.get('architecture');if(architecture&&(architecture.type!==9||architecture.value!==0))fail('arquitectura de coordenadas no verificada.');const originBytes=block(geo.get('dorigin')!.value);if(originBytes.length!==24)fail('origen de precisión inválido.');
  const view=new DataView(originBytes.buffer,originBytes.byteOffset,24),origin=Array.from({length:3},(_,i)=>view.getFloat64(i*8,true));if(!origin.every(Number.isFinite))fail('origen no finito.');
+ return {block,resource,packed,dict,resources,schemas,strings,geometry,geo,origin};
+}
+export function readMsrCurves(bytes:Uint8Array,records:MsrRecord[]):{curves:MsrCurve[];origin:number[]}{
+ const fail=(reason:string):never=>{throw Error('MSR de polígonos o polilíneas no compatible: '+reason);};
+ const {block,resource,packed,dict,resources,geometry,origin}=readMsrResource(bytes,records);
+ type Resource=ReturnType<typeof resource>;
  const curves:MsrCurve[]=[],visited=new Set<number>(),pointRecords=new Set<number>();let total=0;
  const visit=(r:Resource,depth:number)=>{
   if(depth>16||visited.has(r.id))fail('referencia cíclica o duplicada en la geometría.');visited.add(r.id);const fields=dict(r);

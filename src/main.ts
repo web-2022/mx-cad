@@ -231,22 +231,22 @@ function closeBim(){
   bim?.destroy();bim=undefined;bimHost?.remove();bimHost=undefined;
   el('viewer-bim').hidden=true;document.querySelector('.shell')!.classList.remove('bim-mode');el('layout-tabs').hidden=false;document.querySelector('.viewer-title span')!.textContent='Proyección superior · Geometría y capas';
 }
-async function openBim(file:File,companions:File[],state?:any){
+async function openBim(file:File,companions:File[],state?:any,native?:{result:import('./msr').MsrResult;report:MsrReport}){
   if(!file.size){notice('El archivo está vacío.',true);return;}
   controller=new AbortController();const signal=controller.signal;controls();el('busy').hidden=false;el('notice').hidden=true;el('progress-text').textContent='Abriendo modelo 3D…';
   const host=document.createElement('div');host.className='bim-surface';host.style.visibility='hidden';el('viewer-bim').append(host);
   let candidate:BimViewer|BlockViewer|undefined;
   try{
     const blockFile=/\.(dm|dmx|csv|txt|tsv)$/i.test(file.name);
-    if(blockFile){const {BlockViewer}=await import('./block-viewer');candidate=new BlockViewer(host);}else{const {BimViewer}=await import('./bim-viewer');candidate=new BimViewer(host);}
-    if(signal.aborted)throw new DOMException('Cancelado','AbortError');const result=await (candidate as any).load(file,companions,signal,(message:string)=>el('progress-text').textContent=message,state?.block?.tableSpec,state?.block?.dmSector);
+    if(blockFile){const {BlockViewer}=await import('./block-viewer');candidate=new BlockViewer(host);}else{const {BimViewer}=await import('./bim-viewer');candidate=new BimViewer(host,!!native);}
+    if(signal.aborted)throw new DOMException('Cancelado','AbortError');const result=native?await (candidate as BimViewer).loadNativeMsr(file,native.result,native.report,signal):await (candidate as any).load(file,companions,signal,(message:string)=>el('progress-text').textContent=message,state?.block?.tableSpec,state?.block?.dmSector);
     closeBim();document.querySelector('.shell')!.classList.remove('project-composite');view3D?.destroy();view3D=undefined;is3D=false;bim=candidate;bimHost=host;if('mountTools'in candidate)candidate.mountTools(el('model-tools'));viewer.clear();documentModel=undefined;originalFile=undefined;active=false;sourceStyleDirty=false;tools?.reset(true);host.style.visibility='';el('viewer-bim').hidden=false;document.querySelector('.shell')!.classList.add('bim-mode');
     el('wire-info').hidden=true;el('viewer').hidden=true;el('viewer-paper').hidden=true;el('viewer-3d').hidden=true;el('empty').hidden=true;el('paper-info').hidden=true;el('drawing-region').hidden=true;el('layout-tabs').hidden=true;
     document.querySelectorAll<HTMLElement>('.cad-overlay,.cad-command').forEach(n=>n.hidden=true);el('viewport').dataset.view3d='true';
     document.querySelector('.viewer-title span')!.textContent='Modelo 3D · Elementos y propiedades';el('tab').textContent=file.name;el('mode-badge').textContent='MODELO BIM · 3D';el('view-label').textContent=result.format+' · 3D';el('view-hint').textContent='Arrastrar: girar · Botón derecho: desplazar · Rueda: zoom';el('zoom-label').textContent='3D';el('coordinates').textContent='MODELO BIM · LOCAL';
     currentName=file.name;fileRevision++;el('context-name').textContent=file.name;el('status').textContent=`${result.format} · ${result.count} elementos · Procesamiento local`;
     candidate.background(document.querySelector('.shell')!.classList.contains('light-view'));requestAnimationFrame(()=>bim?.fit());
-    if(blockFile){el('mode-badge').textContent='MODELO DE BLOQUES · LOCAL';document.querySelector('.viewer-title span')!.textContent='Bloques · Filtros, leyendas y propiedades';}else notice('Modelo local. Selecciona elementos para ver sus propiedades básicas. NWD/NWC/NWF requieren conversión previa a IFC o glTF/GLB.');
+    if(native){el('mode-badge').textContent='MSR NATIVO · 3D';el('view-label').textContent='MSR · MALLA COMPLETA';el('coordinates').textContent='MSR · COORDENADAS ORIGINALES';notice('MSR completo: '+native.report.vertices.toLocaleString()+' vértices · '+native.report.triangles.toLocaleString()+' triángulos. Consulta Propiedades para ver las opciones y limitaciones.');}else if(blockFile){el('mode-badge').textContent='MODELO DE BLOQUES · LOCAL';document.querySelector('.viewer-title span')!.textContent='Bloques · Filtros, leyendas y propiedades';}else notice('Modelo local. Selecciona elementos para ver sus propiedades básicas. NWD/NWC/NWF requieren conversión previa a IFC o glTF/GLB.');
   }catch(error){candidate?.destroy();host.remove();notice(signal.aborted?'Apertura cancelada.':`No se pudo abrir el modelo. ${error instanceof Error?error.message:String(error)}`,!signal.aborted);}
   finally{controller=undefined;el('busy').hidden=true;controls();}
 }
@@ -256,12 +256,12 @@ async function open(file: File,companions:File[]=[],state?:any) {
   if(/\.(ifc|glb|gltf|dm|dmx|csv|txt|tsv)$/i.test(file.name)){await openBim(file,companions,state);return;}
   if (!/\.(dwg|dxf|msr%?)$/i.test(file.name)) { notice('Selecciona un archivo DWG, DXF, IFC, GLB o glTF.', true); return; }
   if (!file.size) { notice('El archivo está vacío. Selecciona otro plano.', true); return; }
-  controller = new AbortController(); controls(); el('busy').hidden = false; el('notice').hidden = true;
+  controller = new AbortController(); const signal=controller.signal; controls(); el('busy').hidden = false; el('notice').hidden = true;
   el('progress-text').textContent = 'Abriendo plano…';
   try {
     let source=file,msrReport:MsrReport|undefined;
-    if(/\.msr%?$/i.test(file.name)){el('progress-text').textContent='Leyendo superficie nativa MineSight/MinePlan…';const imported=await importMsr(file,controller.signal);source=imported.file;msrReport=imported.report;}
-    const result = await viewer.loadFile(source, { signal: controller.signal });
+    if(/\.msr%?$/i.test(file.name)){el('progress-text').textContent='Leyendo superficie nativa MineSight/MinePlan…';const imported=await importMsr(file,signal);if(imported.native){controller=undefined;await openBim(file,companions,state,{result:imported.native,report:imported.report});return;}source=imported.file!;msrReport=imported.report;}
+    const result = await viewer.loadFile(source, { signal });
     closeBim();view3D?.destroy();view3D=undefined;
     sessionLayers.clear(); activeLayer = 'MX_TRAZOS'; el('layer-error').hidden = true;
     document.querySelector('.shell')!.classList.remove('project-composite');documentModel = viewer.renderer.getSourceDocument();sourceStyleDirty=false; active = true; currentName = file.name;originalFile=source;fileRevision++;
@@ -283,7 +283,7 @@ async function open(file: File,companions:File[]=[],state?:any) {
     showDrawingWarnings(result.warnings);
     if (!documentModel?.entities.length) notice('El archivo se abrió, pero no contiene geometría 2D visible compatible.');
   } catch (error) {
-    const cancelled = controller.signal.aborted;
+    const cancelled = signal.aborted;
     notice(cancelled ? 'Apertura cancelada.' : /\.msr%?$/i.test(file.name)?`No se pudo importar el MSR. ${error instanceof Error?error.message:String(error)}`:`No se pudo leer el plano. Puede estar dañado o utilizar una versión no compatible. ${error instanceof Error ? error.message : ''}`, !cancelled);
   } finally { controller = undefined; el('busy').hidden = true; renderSpaces();controls(); }
 }
@@ -431,7 +431,7 @@ el('export').onclick = async () => {
     if(bim&&'png'in bim){bim.png(true);return;}
     if(selectedSheet)paperView?.draw();else if(is3D)view3D?.draw();bim?.render();
     const canvas = bim ? bim.canvas : selectedSheet ? paperView!.canvas : is3D ? view3D!.canvas : await tools!.composite(await viewer.captureCanvas());
-    const link = document.createElement('a'); link.href = canvas.toDataURL('image/png'); link.download = currentName.replace(/\.(dwg|dxf|ifc|glb|gltf)$/i, '') + (selectedSheet?'_'+selectedSheet.name.replace(/[^a-z0-9_-]/gi,'_'):'') + '.png'; document.body.append(link); link.click(); link.remove();
+    const link = document.createElement('a'); link.href = canvas.toDataURL('image/png'); link.download = currentName.replace(/\.(dwg|dxf|msr%?|ifc|glb|gltf)$/i, '') + (selectedSheet?'_'+selectedSheet.name.replace(/[^a-z0-9_-]/gi,'_'):'') + '.png'; document.body.append(link); link.click(); link.remove();
   } catch (error) { notice(`No se pudo exportar la vista: ${String(error)}`, true); }
 };
 const viewport = el('viewport');
@@ -498,7 +498,7 @@ viewport.addEventListener('mx:selectshape',e=>{project?.entitySelection();tools?
 viewport.addEventListener('mx:entityedit',event=>{if(is3D||selectedSheet)sourceStyleDirty=true;if(selectedSheet&&documentModel)paperView?.setSheet(documentModel,selectedSheet,false);if(is3D&&documentModel)view3D?.updateEntity((event as CustomEvent).detail?.entity);});
 drawAxes(el<SVGSVGElement & HTMLElement>('axis-indicator'),topAxes);
 viewport.addEventListener('pointermove',e=>{cursorEvent=e;if(cursorFrame)return;cursorFrame=requestAnimationFrame(()=>{cursorFrame=0;const e=cursorEvent!;let label='Coordenadas del dibujo',p:{x:number;y:number;z?:number}|undefined;
- if(bim){label=bim&&'metrics'in bim?'Modelo de bloques · coordenadas del dibujo':'Geometría BIM importada';p=bim.cursorPoint(e.clientX,e.clientY);}else if(selectedSheet&&paperView){label='Papel ('+selectedSheet.units+') · X / Y';const r=paperView.canvas.getBoundingClientRect();p=paperView.paperPoint(e.clientX-r.left,e.clientY-r.top);}else if(is3D&&view3D){label='Punto sobre superficie · coordenadas del dibujo';if(!e.buttons)p=view3D.cursorPoint(e.clientX,e.clientY);}else if(active){const r=viewer.canvas.getBoundingClientRect();p={...drawingPoint(viewer.renderer.screenToWorld({x:e.clientX-r.left,y:e.clientY-r.top}),documentModel),z:workElevation};}
+ if(bim){label=bim&&'metrics'in bim?'Modelo de bloques · coordenadas del dibujo':bim.coordinateLabel();p=bim.cursorPoint(e.clientX,e.clientY);}else if(selectedSheet&&paperView){label='Papel ('+selectedSheet.units+') · X / Y';const r=paperView.canvas.getBoundingClientRect();p=paperView.paperPoint(e.clientX-r.left,e.clientY-r.top);}else if(is3D&&view3D){label='Punto sobre superficie · coordenadas del dibujo';if(!e.buttons)p=view3D.cursorPoint(e.clientX,e.clientY);}else if(active){const r=viewer.canvas.getBoundingClientRect();p={...drawingPoint(viewer.renderer.screenToWorld({x:e.clientX-r.left,y:e.clientY-r.top}),documentModel),z:workElevation};}
  const f=(n:number|undefined)=>n===undefined?'—':selectedSheet?coordinateFormatter.format(n):measurementNumber(n);el('cursor-coordinates').textContent=selectedSheet?`${label}: ${f(p?.x)} / ${f(p?.y)} · Elevación: —`:`${label} · Norte: ${f(p?.y)} | Este: ${f(p?.x)} | Elevación: ${f(p?.z)} · ${displayUnit()} (visualización)`;
  });});
 viewport.addEventListener('pointerleave',()=>{if(cursorFrame)cancelAnimationFrame(cursorFrame);cursorFrame=0;el('cursor-coordinates').textContent='Coordenadas del dibujo · Norte: — | Este: — | Elevación: —';});
@@ -518,7 +518,7 @@ project=new ProjectManager({
  fit:id=>{if(bim&&'fitFile'in bim)bim.fitFile(id);else if(view3D)view3D.fitFile(id);else navigationAdapter().fit();},
  open:async(file,companions,state)=>{const revision=fileRevision;await open(file,companions,state);return fileRevision!==revision;},
  capture:()=>{
-  if(bim)return{info:'describe'in bim?bim.describe():undefined,blocks:'modelData'in bim?bim.modelData():undefined,state:{kind:'model',worldOrigin:'getWorldOrigin'in bim?bim.getWorldOrigin():null,view:bim.getState(),block:'getSession'in bim?bim.getSession():null,mixed:'getMixedSession'in bim?bim.getMixedSession():undefined}};
+  if(bim)return{info:'describe'in bim?bim.describe():undefined,blocks:'modelData'in bim?bim.modelData():undefined,state:{kind:'model',worldOrigin:('metrics'in bim||bim.describe().msr)?bim.getWorldOrigin():null,view:bim.getState(),block:'getSession'in bim?bim.getSession():null,mixed:'getMixedSession'in bim?bim.getMixedSession():undefined}};
   if(!documentModel)return{state:null};
   const paths=entityPaths(documentModel),keys=new Map([...paths].map(([key,e])=>[e,key]));
   return{doc:documentModel,state:{kind:'cad',worldOrigin:is3D?view3D?.getWorldOrigin():null,activeLayer,space:selectedSheet?.id??(is3D?'3d':'model'),layerOperations:layerOperations(documentModel),view:navigationAdapter().state(),appearance:is3D?view3D?.getSession():null,layers:Object.entries(documentModel.layers).map(([key,l])=>({key,visible:l.isVisible!==false,frozen:!!l.isFrozen})),sessionLayers:[...sessionLayers.values()],drawings:tools?.projectDrawings()??[],edits:[...(tools?.edits.changes??[])].filter(([e])=>keys.has(e)).map(([e,color])=>({key:keys.get(e),color}))}};
@@ -527,6 +527,11 @@ project=new ProjectManager({
   if(documentModel)for(const f of resources)await loadLocalReference(documentModel,f,viewer);
   if(!state){if(documentModel){const v=viewer.renderer.getViewState();viewer.renderer.setDocument(documentModel);viewer.renderer.setViewState(v);}return;}
   validateProjectView(state);
+  if(bim&&'describe'in bim&&bim.describe().msr?.indexed&&state.kind==='cad'){
+   bim.preserveLegacyCadState(state);
+   if(state.view.position&&state.view.target){const view=structuredClone(state.view),origin=bim.getWorldOrigin();if(state.worldOrigin){for(const key of ['position','target'])view[key]=view[key].map((v:number,i:number)=>v+state.worldOrigin[i]-origin[i]);rebaseOrbitPivot(view,state.worldOrigin,origin);}bim.setState(view);}
+   notice('La malla MSR se ha recuperado completa. Los ajustes CAD de la representación anterior se conservan en el proyecto, separados de esta malla; no se aplican a índices que antes eran incorrectos.');return;
+  }
   if(bim){if(state.block&&'restoreSession'in bim)bim.restoreSession(state.block);if(state.mixed&&'restoreMixed'in bim)bim.restoreMixed(state.mixed);bim.setState(state.view);return;}
   if(!documentModel||state.kind!=='cad')throw Error('Estado del archivo incompatible.');
   if(!Array.isArray(state.layers)||!Array.isArray(state.edits)||!Array.isArray(state.sessionLayers))throw Error('Estado CAD no válido.');
@@ -591,6 +596,7 @@ installDrafting({
  solidOnCanvas:()=>is3D&&!bim,
  pickSolid:(p)=>is3D&&!bim?view3D?.pickDraftSolid(p.x,p.y):undefined,
  cadSources:(scope,selected,inFrame)=>{
+  if(scope!=='draw-export'&&bim&&'describe'in bim&&bim.describe().msr?.indexed)return {sources:[],warnings:['La malla MSR grande no se incluye en esta exportación DXF. Solo pueden exportarse trazos de la sesión; guarda el proyecto para conservar el MSR original.']};
   const native=tools?.selectedEntity();
   const entities=new Set(selected);
   if(native&&draftVisibleCad(native)&&!selected.size){

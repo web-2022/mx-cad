@@ -1,9 +1,10 @@
+import {readMsrSurfaces} from './msr-surfaces.ts';
 import {readMsrCurves,type MsrCurve} from './msr-resource.ts';
 /** Experimental native MineSight resource profile. Geometry is never inferred from lines.
  * The record framing, little-endian mesh buffers and Y-up coordinate layout were
  * checked against independent binary samples. Original resources remain in projects.
  */
-export interface MsrMesh {positions:Float64Array;indices:Uint32Array;pointRecord:number;faceRecord:number}
+export interface MsrMesh {positions:Float64Array;indices:Uint32Array;pointRecord:number;faceRecord:number;color?:string;name?:string;pointFragments?:number;faceFragments?:number}
 export interface MsrResult {meshes:MsrMesh[];curves:MsrCurve[];origin:number[];records:number;warnings:string[]}
 interface RecordBlock {offset:number;type:number;data:number;end:number;allocated:boolean}
 export function readMsr(bytes:Uint8Array):MsrResult{
@@ -25,12 +26,13 @@ export function readMsr(bytes:Uint8Array):MsrResult{
   records.push({offset,type,data:at,end,allocated:kind===1});
   if(records.length>1000000)throw Error('Demasiados registros MSR.');at=end;
  }
- const active=records.filter(r=>r.allocated);
+ const active=records.filter(r=>r.allocated),header=records.find(r=>r.offset===0)!,directory=(bytes[header.data+10]&15)!==0;
  const hasWord=(word:string)=>{const pattern=new TextEncoder().encode(word);return active.some(r=>{outer:for(let i=r.data;i+pattern.length<=r.end;i++){for(let j=0;j<pattern.length;j++)if(bytes[i+j]!==pattern[j])continue outer;return true;}return false;});};
- if(!active.some(r=>r.end-r.data===4&&[0x02,0x54,0x89,0x67].every((v,i)=>bytes[r.data+i]===v)))throw Error('La arquitectura binaria de este MSR no está verificada por el lector experimental.');
- if(hasWord('polygon')||hasWord('polyline')){const parsed=readMsrCurves(bytes,records);return {...parsed,meshes:[],records:records.length,warnings:['MSR experimental: curvas abiertas y polígonos con directorio de recursos verificado. No implica compatibilidad general con MinePlan/MineSight.','Unidades MSR no declaradas: las coordenadas se conservan sin escalar. Asigna las unidades en General → Unidades y medición.','Se conservan puntos, cierres y etiquetas de plano. Colores, materiales, atributos propietarios y estilos no se recuperan. El original se conserva en el proyecto.','Guardar como DXF exporta la geometría compatible y sus ediciones; no escribe MSR ni preserva sus datos propietarios.']};}
+ if(!directory&&!active.some(r=>r.end-r.data===4&&[0x02,0x54,0x89,0x67].every((v,i)=>bytes[r.data+i]===v)))throw Error('La arquitectura binaria de este MSR no está verificada por el lector experimental.');
+ if(hasWord('polygon')||hasWord('polyline')){let parsed:ReturnType<typeof readMsrCurves>;try{parsed=readMsrCurves(bytes,records);}catch(error){throw Error('MSR de polígonos o polilíneas no compatible: '+(error instanceof Error?error.message:String(error)));}return {...parsed,meshes:[],records:records.length,warnings:['MSR experimental: curvas abiertas y polígonos con directorio de recursos verificado. No implica compatibilidad general con MinePlan/MineSight.','Unidades MSR no declaradas: las coordenadas se conservan sin escalar. Asigna las unidades en General → Unidades y medición.','Se conservan puntos, cierres y etiquetas de plano. Colores, materiales, atributos propietarios y estilos no se recuperan. El original se conserva en el proyecto.','Guardar como DXF exporta la geometría compatible y sus ediciones; no escribe MSR ni preserva sus datos propietarios.']};}
  if(!hasWord('dorigin'))throw Error('El recurso no declara el origen de precisión compatible.');
  if(!hasWord('Point_List')||!hasWord('Face_List'))throw Error('MSR válido, pero sin una declaración de malla triangular compatible. Los puntos, líneas y otros objetos aún no se leen.');
+ if(directory){const parsed=readMsrSurfaces(bytes,records);return {meshes:[parsed.mesh],curves:[],origin:parsed.origin,records:records.length,warnings:['MSR experimental: superficie triangular con listas y fragmentos referenciados por el directorio nativo.','Unidades no declaradas: se conservan las coordenadas originales sin escalar.','Se recupera el color uniforme de cara cuando está declarado en el perfil verificado. Materiales, texturas, colores por cara y otros atributos propietarios pueden no recuperarse.','El original MSR se conserva en el proyecto. La exportación DXF contiene únicamente geometría y propiedades compatibles.']};}
  const origins=active.filter(r=>r.end-r.data===24);
  if(origins.length!==1)throw Error('El perfil MSR actual requiere un único origen explícito; este archivo es ambiguo o no compatible.');
  const origin=Array.from({length:3},(_,i)=>view.getFloat64(origins[0].data+i*8,true));
@@ -68,7 +70,7 @@ export function msrDxf(result:MsrResult){
  const entity=(type:string)=>{pair(0,type);pair(5,(handle++).toString(16).toUpperCase());pair(8,'MSR_SUPERFICIES');};
  pair(0,'SECTION');pair(2,'HEADER');pair(9,'$ACADVER');pair(1,'AC1021');pair(9,'$INSUNITS');pair(70,0);pair(0,'ENDSEC');pair(0,'SECTION');pair(2,'ENTITIES');
  for(const mesh of result.meshes){let map=new Map<number,number>(),faces:number[][]=[];
-  const flush=()=>{if(!faces.length)return;entity('POLYLINE');pair(66,1);pair(70,64);pair(10,0);pair(20,0);pair(30,0);pair(71,map.size);pair(72,faces.length);
+  const flush=()=>{if(!faces.length)return;entity('POLYLINE');if(mesh.color)pair(420,parseInt(mesh.color.slice(1),16));pair(66,1);pair(70,64);pair(10,0);pair(20,0);pair(30,0);pair(71,map.size);pair(72,faces.length);
    for(const id of map.keys()){entity('VERTEX');pair(70,192);pair(10,mesh.positions[id*3]);pair(20,mesh.positions[id*3+1]);pair(30,mesh.positions[id*3+2]);}
    for(const face of faces){entity('VERTEX');pair(70,128);pair(10,0);pair(20,0);pair(30,0);face.forEach((v,i)=>pair(71+i,v));}entity('SEQEND');map=new Map();faces=[];
   };
