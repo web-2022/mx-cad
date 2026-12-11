@@ -1,8 +1,9 @@
+import type {OrbitNavigation} from './orbit-navigation';
 import {NavigationHistory} from './navigation-history';
 export interface NavigationAdapter {
   key:string;revision:number;context:'model'|'paper'|'wire'|'bim';enabled:boolean;canvas:HTMLCanvasElement;
   state():unknown;restore(state:any):void;zoom(factor:number):void;fit():void;window(box:{x:number;y:number;width:number;height:number}):void;
-  mode?():string;setMode(mode:'select'|'pan'|'orbit'):void;preset?(view:string):void;
+  orbit?:OrbitNavigation;mode?():string;setMode(mode:'select'|'pan'|'orbit'):void;preset?(view:string):void;
 }
 export class Navigation {
   private history=new NavigationHistory();private key='';private revision=-1;private mode='select';private box=false;private view='';
@@ -16,6 +17,15 @@ export class Navigation {
     for(const [id,icon,label,title]of [['orbit','⟳','Orbitar','Girar el modelo 3D'],['plus','＋','Acercar','Acercar'],['minus','−','Alejar','Alejar'],['fit','⛶','Ajustar','Ajustar al dibujo o a la hoja (F)'],['window','▣','Ventana','Zoom por ventana: arrastra un rectángulo'],['previous','↩','Anterior','Restaurar el encuadre anterior'],['top','⬒','Superior','Vista superior'],['front','▤','Frontal','Vista frontal 3D'],['side','◧','Lateral','Vista lateral 3D'],['iso','◇','Isométrica','Vista isométrica 3D']]){
       const button=document.createElement('button');button.id='nav-'+id;button.className='dock-button';button.title=title;button.setAttribute('aria-label',title);button.innerHTML=`<span>${icon}</span>${label}`;if(['orbit','window'].includes(id))button.setAttribute('aria-pressed','false');button.onclick=()=>this.command(id);group.append(button);
     }
+    const orbitTools=document.createElement('details');orbitTools.id='orbit-tools';orbitTools.className='orbit-tools';
+    orbitTools.innerHTML='<summary class="dock-button" title="Configurar el centro y modo de giro">◎ Centro</summary><div class="orbit-tools-panel"><strong>Órbita y centro de giro</strong><p id="orbit-status" role="status"></p><button id="orbit-auto" type="button">Automático: punto al arrastrar</button><button id="orbit-pick" type="button">Fijar centro sobre la geometría</button><button id="orbit-selection" type="button">Centro de la selección</button><button id="orbit-scene" type="button">Restablecer al conjunto visible</button><label>Rotación <select id="orbit-rotation"><option value="upright">Vertical fija</option><option value="free">Libre</option></select></label><small>Arrastra para girar. Un clic no rota. Sobre espacio vacío se conserva el centro. Escape cancela el gesto.</small></div>';
+    group.querySelector('#nav-orbit')!.after(orbitTools);
+    const act=(id:string,action:(o:OrbitNavigation)=>void,close=false)=>{orbitTools.querySelector<HTMLButtonElement>('#'+id)!.onclick=()=>{const a=this.adapter();if(!a.orbit||!a.enabled)return;this.change(()=>action(a.orbit!));if(close)orbitTools.open=false;this.refresh();};};
+    act('orbit-auto',o=>o.automatic());act('orbit-pick',o=>{this.mode='orbit';this.adapter().setMode('orbit');o.beginPick();},true);act('orbit-selection',o=>o.selection());act('orbit-scene',o=>o.reset());
+    orbitTools.querySelector<HTMLSelectElement>('#orbit-rotation')!.onchange=e=>{const mode=(e.target as HTMLSelectElement).value as 'upright'|'free';const a=this.adapter();if(a.orbit)this.change(()=>a.orbit!.setRotation(mode));};
+    this.viewport.addEventListener('mx:orbitstate',()=>this.refresh());
+    orbitTools.addEventListener('toggle',()=>{if(!orbitTools.open)return;this.refresh();const panel=orbitTools.querySelector<HTMLElement>('.orbit-tools-panel')!,r=orbitTools.getBoundingClientRect();panel.style.left=Math.max(8,Math.min(window.innerWidth-panel.offsetWidth-8,r.left-panel.offsetWidth-10))+'px';panel.style.top=Math.max(8,Math.min(window.innerHeight-panel.offsetHeight-8,r.top))+'px';});
+    document.addEventListener('pointerdown',e=>{if(!orbitTools.contains(e.target as Node))orbitTools.open=false;});
     for(const child of [...this.dock.children])child.classList.add('cad-edit-command');this.dock.prepend(group);
     document.getElementById('tool-select')!.onclick=()=>this.command('select');document.getElementById('tool-pan')!.onclick=()=>this.command('pan');
     this.viewport.addEventListener('mx:cadmode',()=>this.refresh());
@@ -34,7 +44,7 @@ export class Navigation {
     };
     parent.addEventListener('pointerup',end,true);parent.addEventListener('pointercancel',end,true);
     parent.addEventListener('wheel',e=>{const a=this.adapter();if(!a.enabled||e.target!==a.canvas)return;if(!this.wheel)this.wheel={key:a.key,state:a.state()};clearTimeout(this.timer);this.timer=window.setTimeout(()=>this.flushWheel(),180);},true);
-    window.addEventListener('keydown',e=>{if(e.key==='Escape'){this.box=false;this.start=undefined;this.rect.hidden=true;this.refresh();}});
+    window.addEventListener('keydown',e=>{if(e.key==='Escape'){orbitTools.open=false;this.adapter().orbit?.escape();this.box=false;this.start=undefined;this.rect.hidden=true;this.refresh();}});
     this.refresh();
   }
   private flushWheel(){if(this.wheel){const a=this.adapter();if(a.key===this.wheel.key&&JSON.stringify(a.state())!==JSON.stringify(this.wheel.state))this.history.push(a.key,this.wheel.state);this.wheel=undefined;this.refresh();}}
@@ -54,6 +64,14 @@ export class Navigation {
       const b=document.getElementById(id) as HTMLButtonElement;b.disabled=!a.enabled||(id==='nav-orbit'&&a.context==='paper')||(['nav-front','nav-side','nav-iso'].includes(id)&&a.context==='paper')||(id==='nav-previous'&&!this.history.has(a.key));
       if(['nav-top','nav-front','nav-side','nav-iso'].includes(id))b.setAttribute('aria-pressed',String(id==='nav-'+this.view));
       if(id==='tool-select')b.setAttribute('aria-pressed',String(mode==='select'&&!this.box));if(id==='tool-pan')b.setAttribute('aria-pressed',String(mode==='pan'&&!this.box));if(id==='nav-orbit')b.setAttribute('aria-pressed',String(mode==='orbit'&&!this.box));if(id==='nav-window')b.setAttribute('aria-pressed',String(this.box));
+    }
+    const orbitTools=document.getElementById('orbit-tools') as HTMLDetailsElement;
+    orbitTools.hidden=!a.orbit||!a.enabled;
+    if(a.orbit){const s=a.orbit.status();document.getElementById('orbit-status')!.textContent=s.picking?'Haz clic sobre una superficie, línea o punto. El espacio vacío no fija un centro.':(s.mode==='auto'?'Automático':'Centro fijo')+' · '+({point:'punto señalado',selection:'selección',visible:'conjunto visible'}[s.source]);
+      (document.getElementById('orbit-selection') as HTMLButtonElement).disabled=!s.hasSelection;
+      (document.getElementById('orbit-rotation') as HTMLSelectElement).value=s.rotation;
+      document.getElementById('orbit-auto')!.setAttribute('aria-pressed',String(s.mode==='auto'));
+      document.getElementById('orbit-pick')!.setAttribute('aria-pressed',String(s.picking));
     }
     this.viewport.classList.toggle('nav-window-active',this.box);
   }

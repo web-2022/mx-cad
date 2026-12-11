@@ -433,3 +433,16 @@ h1,h2,h3,h4,h5,h6,small,select,textarea{font-size:var(--ui-text)}
 #draft-figure,#draft-circle-method{max-width:100%}
 
 #draw-new-file{align-self:stretch;flex-shrink:0;margin:8px 8px 0;text-align:left}
+
+/* A constant-pixel pivot marker never participates in CAD geometry or picking. */
+.orbit-pivot{position:absolute;width:19px;height:19px;border:2px solid #f59e0b;border-radius:50%;transform:translate(-50%,-50%);box-shadow:0 0 0 1px #17243b,0 0 0 3px #fff8;pointer-events:none;z-index:12}
+.orbit-pivot:before,.orbit-pivot:after{content:"";position:absolute;background:#f59e0b;box-shadow:0 0 1px #17243b}
+.orbit-pivot:before{width:27px;height:1px;left:-6px;top:7px}.orbit-pivot:after{height:27px;width:1px;left:7px;top:-6px}
+.orbit-tools{position:relative}.orbit-tools>summary{list-style:none;cursor:pointer}.orbit-tools>summary::-webkit-details-marker{display:none}
+.orbit-tools-panel{position:fixed;top:0;left:8px;width:255px;max-width:calc(100vw - 110px);max-height:65vh;overflow:auto;z-index:60;padding:12px;display:grid;gap:8px;background:var(--surface,#17253d);color:var(--ink,#edf3ff);border:1px solid #6e83a6;border-radius:8px;box-shadow:0 8px 30px #0006;font-size:13px;text-align:left}
+.orbit-tools-panel p{margin:0;line-height:1.4}.orbit-tools-panel label{display:grid;gap:5px}.orbit-tools-panel small{font-size:12px;line-height:1.4}.orbit-tools-panel button{white-space:normal;text-align:left}.orbit-tools-panel select{width:100%}
+/* Cursor values must not resize the camera viewport during a gesture. */
+.viewer-bottom{height:56px;min-height:56px;flex-shrink:0;align-items:center;overflow:hidden}
+.viewer-bottom #cursor-coordinates{flex:1;min-width:0;line-height:1.25;max-height:2.5em;overflow:auto}
+.viewer-bottom>span:last-child{flex-shrink:0}
+@media(max-width:780px){.viewer-bottom{height:48px;min-height:48px}}

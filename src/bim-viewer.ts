@@ -1,3 +1,4 @@
+import {OrbitNavigation} from './orbit-navigation';
 import {draftProjection,draftCapture} from './three-drafting';
 import * as T from 'three';
 import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
@@ -21,6 +22,8 @@ export class BimViewer {
   private sourceBounds?:{min:number[];max:number[]};
   private pointer?:{x:number;y:number};
   readonly canvas:HTMLCanvasElement;
+  readonly orbitNavigation:OrbitNavigation;
+  private selectedId?:number;
   constructor(privateHost:HTMLElement){
     privateHost.innerHTML='<div class="bim-stage"></div><aside class="bim-panel"><strong>Elementos del modelo</strong><input id="bim-search" placeholder="Buscar elemento…" aria-label="Buscar elemento BIM"><div id="bim-elements"></div><h3>Propiedades</h3><dl id="bim-properties"><p>Selecciona un elemento del modelo.</p></dl></aside>';
     this.stage=privateHost.querySelector('.bim-stage')!;this.list=privateHost.querySelector('#bim-elements')!;this.properties=privateHost.querySelector('#bim-properties')!;this.filter=privateHost.querySelector('#bim-search')!;
@@ -28,6 +31,7 @@ export class BimViewer {
     this.renderer.setPixelRatio(Math.min(devicePixelRatio||1,2));this.scene.background=new T.Color('#111d31');
     this.camera=new T.PerspectiveCamera(45,1,.01,1e8);this.camera.position.set(5,4,5);
     this.orbit=new OrbitControls(this.camera,this.canvas);this.orbit.mouseButtons.MIDDLE=T.MOUSE.PAN;this.orbit.addEventListener('change',()=>this.render());
+    this.orbitNavigation=new OrbitNavigation({canvas:this.canvas,camera:this.camera,controls:this.orbit,vertical:new T.Vector3(0,1,0),pick:(x,y)=>this.orbitHit(x,y),center:()=>{const b=this.orbitBounds();return b.isEmpty()?undefined:b.getCenter(new T.Vector3());},selection:()=>{const b=this.orbitBounds(this.selectedId);return this.selectedId===undefined||b.isEmpty()?undefined:b.getCenter(new T.Vector3());},hasSelection:()=>this.selectedId!==undefined,draw:()=>this.render()});
     this.scene.add(new T.HemisphereLight(0xffffff,0x596377,2.5));const sun=new T.DirectionalLight(0xffffff,3);sun.position.set(5,10,7);this.scene.add(sun);this.scene.add(this.root);
     this.filter.oninput=()=>this.renderItems();
     this.canvas.onpointerdown=e=>{this.pointer={x:e.clientX,y:e.clientY};};
@@ -103,9 +107,9 @@ export class BimViewer {
     }
     if(matches.length>500){const p=document.createElement('p');p.textContent=`Se muestran 500 de ${matches.length}. Usa la búsqueda para encontrar otros elementos.`;this.list.append(p);}
   }
-  private clearSelection(){if(this.helper){this.scene.remove(this.helper);this.helper.geometry.dispose();this.helper.material.dispose();this.helper=undefined;}}
+  private clearSelection(){this.selectedId=undefined;if(this.helper){this.scene.remove(this.helper);this.helper.geometry.dispose();this.helper.material.dispose();this.helper=undefined;}}
   private select(id:number){
-    const item=this.items.find(i=>i.id===id);if(!item)return;this.clearSelection();this.properties.replaceChildren();
+    const item=this.items.find(i=>i.id===id);if(!item)return;this.clearSelection();this.selectedId=id;this.properties.replaceChildren();
     const objects=(this.meshes.get(id)??[]).filter(mesh=>mesh.visible);
     const bounds=new T.Box3();
     for(const mesh of objects)bounds.union(new T.Box3().setFromObject(mesh));
@@ -132,11 +136,13 @@ export class BimViewer {
     term.hidden=true;term.textContent='Datos del elemento';detail.append(attributes);row.append(term,detail);this.properties.append(row);
     this.render();
   }
+  private orbitBounds(id?:number){const box=new T.Box3();this.root.updateMatrixWorld(true);if(this.root.visible)for(const [key,objects]of this.meshes)if(id===undefined||id===key)for(const mesh of objects)if(mesh.visible)box.union(new T.Box3().setFromObject(mesh));return box;}
+  private orbitHit(x:number,y:number){const r=this.canvas.getBoundingClientRect(),ray=new T.Raycaster();this.camera.updateMatrixWorld();this.root.updateMatrixWorld(true);ray.params.Line.threshold=this.camera.position.distanceTo(this.orbit.target)*Math.tan(this.camera.fov*Math.PI/360)*16/Math.max(r.height,1);ray.setFromCamera(new T.Vector2((x-r.left)/r.width*2-1,1-(y-r.top)/r.height*2),this.camera);return ray.intersectObject(this.root,true).find((h:any)=>{for(let n=h.object;n;n=n.parent)if(!n.visible)return false;return h.object.material?.opacity!==0;})?.point;}
   getSession(){return{hidden:[...this.meshes].filter(([,meshes])=>meshes.every(m=>!m.visible)).map(([id])=>id)};}
   restoreSession(s:any){if(!Array.isArray(s.hidden)||s.hidden.some((id:any)=>!this.meshes.has(id)))throw Error('Elementos BIM no válidos.');for(const[id,meshes]of this.meshes)for(const m of meshes)m.visible=!s.hidden.includes(id);this.renderItems();this.render();}
-  getState(){return {position:this.camera.position.toArray(),target:this.orbit.target.toArray(),near:this.camera.near,far:this.camera.far};}
-  setState(s:{position:number[];target:number[];near:number;far:number}){this.camera.position.fromArray(s.position);this.orbit.target.fromArray(s.target);this.camera.near=s.near;this.camera.far=s.far;this.camera.updateProjectionMatrix();this.orbit.update();this.render();}
-  setInteractionMode(mode:'select'|'pan'|'orbit'){this.orbit.enableRotate=mode!=='pan';this.orbit.mouseButtons.LEFT=mode==='pan'?T.MOUSE.PAN:T.MOUSE.ROTATE;}
+  getState(){return {orbitPivot:this.orbitNavigation.snapshot(),up:this.camera.up.toArray(),position:this.camera.position.toArray(),target:this.orbit.target.toArray(),near:this.camera.near,far:this.camera.far};}
+  setState(s:{position:number[];target:number[];near:number;far:number;up?:number[];orbitPivot?:unknown}){if(s.up)this.camera.up.fromArray(s.up);this.camera.position.fromArray(s.position);this.orbit.target.fromArray(s.target);this.camera.near=s.near;this.camera.far=s.far;this.camera.updateProjectionMatrix();this.orbit.update();this.orbitNavigation.restore(s.orbitPivot);this.render();}
+  setInteractionMode(mode:'select'|'pan'|'orbit'){this.orbitNavigation.setMode(mode);this.orbit.mouseButtons.LEFT=mode==='pan'?T.MOUSE.PAN:mode==='orbit'?T.MOUSE.ROTATE:-1;}
   preset(view:string){const directions:Record<string,number[]>={top:[0,1,1e-6],front:[0,0,1],side:[1,0,0],iso:[1,.8,1]};this.fit(directions[view]);}
   zoomWindow(b:{x:number;y:number;width:number;height:number}){const w=this.stage.clientWidth,h=this.stage.clientHeight,ray=new T.Raycaster();ray.setFromCamera(new T.Vector2((b.x+b.width/2)/w*2-1,1-(b.y+b.height/2)/h*2),this.camera);const normal=this.camera.getWorldDirection(new T.Vector3()),plane=new T.Plane().setFromNormalAndCoplanarPoint(normal,this.orbit.target),target=ray.ray.intersectPlane(plane,new T.Vector3());if(!target)return;const offset=this.camera.position.clone().sub(this.orbit.target).multiplyScalar(1/Math.min(w/b.width,h/b.height));this.orbit.target.copy(target);this.camera.position.copy(target).add(offset);this.orbit.update();this.render();}
   fit(direction?:number[]){
@@ -147,17 +153,17 @@ export class BimViewer {
   zoom(factor:number){this.camera.position.sub(this.orbit.target).multiplyScalar(1/factor).add(this.orbit.target);this.orbit.update();this.render();}
   background(light:boolean){this.scene.background=new T.Color(light?'#f4f5f7':'#111d31');this.render();}
   resize(){const w=this.stage.clientWidth,h=this.stage.clientHeight;if(!w||!h)return;this.renderer.setSize(w,h);this.camera.aspect=w/h;this.camera.updateProjectionMatrix();this.render();}
-  escape(){this.pointer=undefined;this.clearSelection();this.properties.replaceChildren();this.render();}
+  escape(){this.orbitNavigation.escape();this.pointer=undefined;this.clearSelection();this.properties.replaceChildren();this.render();}
   draftProject(p:{x:number;y:number;z:number}){return draftProjection(this.camera,this.canvas,[-this.root.position.x,-this.root.position.y,-this.root.position.z],p);}
  draftCapture(x:number,y:number,mode:string,z:number){return draftCapture(this.camera,this.canvas,this.scene,[-this.root.position.x,-this.root.position.y,-this.root.position.z],x,y,mode,z);}
  cursorPoint(clientX:number,clientY:number){if(!this.root.visible)return;const r=this.canvas.getBoundingClientRect();if(clientX<r.left||clientX>r.right||clientY<r.top||clientY>r.bottom)return;const ray=new T.Raycaster();ray.setFromCamera(new T.Vector2((clientX-r.left)/r.width*2-1,1-(clientY-r.top)/r.height*2),this.camera);const hit=ray.intersectObject(this.root,true).find((h:any)=>h.object.isMesh&&h.object.visible);if(!hit)return;const p=hit.point.clone().sub(this.root.position);return {x:p.x,y:p.y,z:p.z};}
-  render(){this.renderer.render(this.scene,this.camera);const inverse=this.camera.quaternion.clone().invert(),axes:any={};for(const [name,v]of [['x',[1,0,0]],['y',[0,1,0]],['z',[0,0,1]]] as const){const p=new T.Vector3(...v).applyQuaternion(inverse);axes[name]={x:p.x,y:p.y};}document.getElementById('viewport')?.dispatchEvent(new CustomEvent('mx:axes',{detail:axes}));}
+  render(){this.renderer.render(this.scene,this.camera);this.orbitNavigation?.draw();const inverse=this.camera.quaternion.clone().invert(),axes:any={};for(const [name,v]of [['x',[1,0,0]],['y',[0,1,0]],['z',[0,0,1]]] as const){const p=new T.Vector3(...v).applyQuaternion(inverse);axes[name]={x:p.x,y:p.y};}document.getElementById('viewport')?.dispatchEvent(new CustomEvent('mx:axes',{detail:axes}));}
   setFileVisible(visible:boolean){this.root.visible=visible;if(!visible)this.escape();this.render();}
   describe(){return{count:this.items.length,bounds:this.sourceBounds,items:this.items.slice(0,500).map(i=>({...i,properties:{...i.properties}}))};}
   selectItem(id:number){this.select(id);}
   mountTools(target:HTMLElement){const panel=this.filter.closest('aside')!;target.replaceChildren(panel);}
   destroy(){this.filter.closest('aside')?.remove();
-    this.observer.disconnect();this.orbit.dispose();this.clearSelection();
+    this.observer.disconnect();this.orbitNavigation.dispose();this.orbit.dispose();this.clearSelection();
     const geometries=new Set<any>(),materials=new Set<any>(),textures=new Set<any>();this.root.traverse((o:any)=>{if(o.geometry)geometries.add(o.geometry);for(const m of(Array.isArray(o.material)?o.material:[o.material]))if(m){materials.add(m);for(const v of Object.values(m))if((v as any)?.isTexture)textures.add(v);}});
     for(const g of geometries)g.dispose();for(const m of materials)m.dispose();for(const t of textures){t.dispose();t.source?.data?.close?.();}this.renderer.dispose();this.renderer.forceContextLoss();this.canvas.remove();
   }
