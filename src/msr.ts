@@ -1,3 +1,4 @@
+import {checkSurfaceBudget} from './surface-integrity.ts';
 import {readMsrSurfaces} from './msr-surfaces.ts';
 import {readMsrCurves,type MsrCurve} from './msr-resource.ts';
 /** Experimental native MineSight resource profile. Geometry is never inferred from lines.
@@ -45,7 +46,7 @@ export function readMsr(bytes:Uint8Array):MsrResult{
   if(corners!==3)throw Error('El MSR contiene caras no triangulares; este perfil no está soportado.');
   if(faceBytes%16)throw Error('Lista de caras MSR no compatible o incompleta.');
   const count=length/12,faceCount=faceBytes/16;
-  if((totalPoints+=count)>1000000||(totalFaces+=faceCount)>2000000)throw Error('La malla MSR supera la capacidad de esta versión; divide el recurso. No se omitió geometría.');
+  totalPoints+=count;totalFaces+=faceCount;checkSurfaceBudget(totalPoints,totalFaces,bytes.byteLength);
   const indices=new Uint32Array(faceCount*3);
   for(let f=0;f<faceCount;f++){
    const at=faces.data+f*16;if(view.getUint32(at,true)!==3)throw Error('El MSR contiene caras no triangulares; no se triangulan arbitrariamente.');
