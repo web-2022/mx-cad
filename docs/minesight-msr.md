@@ -4,7 +4,7 @@ Se pueden cargar recursos `.msr` mediante **Cargar archivos**, selección múlti
 
 ## Compatible
 
-El perfil mixto 2.02.00 con cabecera 0x64 admite mallas independientes en listas paralelas `shellpoints` y `shellfaces`, hasta 100 000 triángulos. Cada malla conserva sus índices locales. Los grupos numéricos pueden incluir polígonos, polilíneas y marcadores. Los marcadores se muestran como puntos en la capa `MSR_MARCADORES`. No se reproducen los símbolos ni los estilos propietarios.
+El perfil mixto 2.02.00 con cabecera 0x64 admite mallas independientes en listas paralelas `shellpoints` y `shellfaces`, con vista indexada por encima de 100 000 triángulos. En esa vista las polilíneas, los polígonos y los marcadores se agrupan por tipo. Los planos de anotación se validan por separado. El visor informa cuántas anotaciones de texto no se representan. Cada malla conserva sus índices locales. Los grupos numéricos pueden incluir polígonos, polilíneas y marcadores. Los marcadores se muestran como puntos en la capa `MSR_MARCADORES`. No se reproducen los símbolos ni los estilos propietarios.
 
 Perfil binario de recursos con cabecera y arquitectura verificadas, un único origen de precisión, listas de vértices float32 y caras triangulares explícitas. Las listas se resuelven desde el directorio de recursos: los fragmentos se ordenan por su clave numérica y se concatenan antes de interpretar coordenadas o índices; un fragmento puede cortar una terna XYZ. El lector comprueba los límites de los registros, ignora las asignaciones libres del contenedor (incluidas las ranuras vacías codificadas con bytes cero), valida coordenadas e índices y rechaza caras no triangulares o perfiles ambiguos. El procesamiento se ejecuta en un worker local cancelable y tiene límites explícitos de tamaño y geometría.
 
@@ -16,7 +16,7 @@ Las unidades no se deducen del tamaño de los números: se conservan sin escalar
 
 ## Limitaciones
 
-- No se admiten todas las variantes de curvas: planos con orientación no verificada, otros recursos mixtos o jerarquías ambiguas se rechazan. Fuera de este perfil, puntos sueltos, barrenos, modelos de bloques y otros objetos MSR siguen sin implementarse.
+- No se admiten todas las variantes de curvas: curvas sobre planos con orientación no verificada, otros recursos mixtos o jerarquías ambiguas se rechazan. Fuera de este perfil, puntos sueltos, barrenos, modelos de bloques y otros objetos MSR siguen sin implementarse.
 - Solo se admite el perfil y arquitectura de las muestras binarias verificadas. No se promete compatibilidad con todas las versiones de MinePlan/MineSight.
 - Se recuperan el color RGB uniforme de cara y el nombre del objeto cuando sus referencias y codificación pertenecen al perfil verificado. Materiales, texturas, visibilidad nativa, colores por cara y otros atributos propietarios pueden no recuperarse. Se conservan el nombre del archivo y las etiquetas verificadas de plano; los identificadores DXF son derivados. El color uniforme verificado se usa con opacidad inicial completa; la iluminación puede diferir del programa de origen. los colores se pueden modificar mediante las herramientas existentes.
 - No se escriben archivos MSR. **Guardar como DXF** produce una exportación parcial de la geometría compatible y sus cambios, con advertencia previa. Los identificadores DXF se generan para esa representación; no son identificadores nativos MSR.

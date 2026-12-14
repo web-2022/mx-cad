@@ -58,7 +58,7 @@ export class BimViewer {
     return{count:this.items.length,format:modelFormat(file.name).toUpperCase()};
   }
   async loadNativeMsr(file:File,data:MsrResult,report:MsrReport,signal:AbortSignal){
-    if(data.curves.length)throw Error('La vista indexada no admite mezclar curvas y mallas; no se omitió geometría.');
+
     this.msrReport=report;this.renderer.toneMapping=T.ACESFilmicToneMapping;this.renderer.toneMappingExposure=.9;this.nativeOrigin=[...data.origin];this.camera.up.set(0,0,1);this.orbitNavigation.setVertical(new T.Vector3(0,0,1));
     let id=0;
     for(const source of data.meshes){
@@ -75,6 +75,37 @@ export class BimViewer {
       }
       this.meshes.set(id,objects);this.items.push({id,name:source.name??file.name,type:report.dxf?'Superficie DXF':'Superficie MSR',properties:{Vértices:String(source.positions.length/3),Triángulos:String(source.indices.length/3),'Color original':source.color??'No recuperado','Fragmentos de puntos':String(source.pointFragments??1),'Fragmentos de caras':String(source.faceFragments??1)}});
     }
+    // Batch independent segments so separate paths never share an edge.
+    const addOverlay=(name:string,local:Float32Array,count:number,points=false)=>{
+      if(!local.length)return;
+      const geometry=new T.BufferGeometry();
+      geometry.setAttribute('position',new T.BufferAttribute(local,3));
+      const object=points
+        ?new T.Points(geometry,new T.PointsMaterial({color:0xff7625,size:5,sizeAttenuation:false}))
+        :new T.LineSegments(geometry,new T.LineBasicMaterial({color:0x167ab8}));
+      object.userData.mxBimId=++id;
+      this.nativePositions.push(local);
+      this.root.add(object);
+      this.meshes.set(id,[object]);
+      this.items.unshift({id,name,type:name,properties:{Cantidad:String(count)}});
+    };
+    for(const closed of [false,true]){
+      const curves=data.curves.filter(c=>c.closed===closed);
+      const edges=curves.reduce((n,c)=>n+c.positions.length/3-(closed?0:1),0);
+      const local=new Float32Array(edges*6);
+      let at=0;
+      for(const {positions:p} of curves){
+        for(let i=0;i<p.length-(closed?0:3);i+=3){
+          for(let j=0;j<6;j++)local[at++]=p[(i+j)%p.length]-this.nativeOrigin[j%3];
+        }
+      }
+      addOverlay(closed?'Polígonos MSR':'Polilíneas MSR',local,curves.length);
+    }
+    const markers=data.markers??[];
+    const dots=new Float32Array(markers.reduce((n,p)=>n+p.length,0));
+    let at=0;
+    for(const p of markers)for(let i=0;i<p.length;i++)dots[at++]=p[i]-this.nativeOrigin[i%3];
+    addOverlay('Marcadores MSR',dots,dots.length/3,true);
     this.root.updateMatrixWorld(true);const bounds=new T.Box3().setFromObject(this.root),center=bounds.getCenter(new T.Vector3());this.root.position.sub(center);this.root.updateMatrixWorld(true);this.sourceBounds={min:[...report.bounds.min],max:[...report.bounds.max]};this.renderItems();
     const panel=this.filter.closest('aside')!,options=document.createElement('section');options.className='msr-appearance';options.innerHTML='<h3>Representación MSR</h3><label><input id="msr-wire" type="checkbox"> Alámbrico</label><label>Color del visor <input id="msr-color" type="color"></label><button id="msr-original" type="button">Restaurar color original</button><label>Opacidad <input id="msr-opacity" type="range" min="0.05" max="1" step="0.05" value="1"></label><p>La apariencia cambia solo en el visor. Guardar proyecto conserva el MSR original. Esta vista indexada admite PNG; la exportación DXF de mallas grandes aún no está disponible.</p>';
     if(report.dxf){

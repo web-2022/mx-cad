@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {readMsr,msrDxf} from '../src/msr.ts';
 
 // Synthetic Galaxy resource with two independent local index spaces.
-function fixture({missing=false,badIndex=false}={}){
+function fixture({missing=false,badIndex=false,plane=false,unknown=false}={}){
  const parts=[];
  let size=0;
  function record(data){
@@ -24,10 +24,18 @@ function fixture({missing=false,badIndex=false}={}){
  const faces=()=>{const b=Buffer.alloc(16);[3,0,1,badIndex?3:2].forEach((v,i)=>b.writeUInt32LE(v,4*i));return record(b);};
  const p=packed(points(),points()),f=missing?packed(faces()):packed(faces(),faces());
  const strings=['version','2.02.00','dorigin','##3d','shellpoints','shellfaces','123','markers','polygon','polyline'];
+ if(plane)strings[6]='Linker Strong Node';
+ if(plane)strings.push('##pln_eqn: 0.6 0 0.8 -10',unknown?'unknown':'ntext','plist','non transformed','text');
  const names=record(Buffer.concat([scalar(1,0,strings.length,12,32),...strings.flatMap((s,i)=>[scalar(i+1,s.length),Buffer.from(s)])]));
  const schema=[[[1,3]],[[3,10],[4,11]],[[5,11],[6,11],[7,11]],[[8,11],[9,11],[10,11]]];
- const schemas=record(Buffer.concat([scalar(1,0,5,4),...schema.map((props,i)=>Buffer.concat([scalar(i+1,props.length,1),...props.flatMap(([key,type])=>[scalar(key),Buffer.from([type])])]))]));
- const resources=[[257,0,packed(2)],[513,1,packed(base,3)],[769,2,packed(4,5,6)],[2562,3,p],[2562,3,f],[1025,3,packed(7,8,9)],[2562,6,packed(points())],[2562,6,packed(points())],[2562,6,packed(points())]];
+ if(plane){
+  schema[1].push([11,11]);
+  schema.push([[12,11]],[[13,10],[14,9],[15,11]]);
+
+ }
+ const schemas=record(Buffer.concat([scalar(1,0,schema.length+1,schema.length),...schema.map((props,i)=>Buffer.concat([scalar(i+1,props.length,1),...props.flatMap(([key,type])=>[scalar(key),Buffer.from([type])])]))]));
+ const resources=[[257,0,packed(2)],[513,1,packed(base,3,...(plane?[10]:[]))],[769,2,packed(4,5,6)],[2562,3,p],[2562,3,f],[1025,3,packed(7,8,9)],[2562,6,packed(points())],[2562,6,packed(points())],[2562,6,packed(points())]];
+ if(plane)resources.push([1281,2,packed(11)],[2818,10,packed(12)],[1537,11,packed(points(),0,13)],[1794,12,packed(record(Buffer.from('A')))]);
  const values=record(scalar(1,0,resources.length,3,...resources.flat()));
  const root=record(scalar(1,0,names,schemas,values));
  header[5]=0x64;header[10]=4;header.writeUInt32BE(root,11);
@@ -44,4 +52,12 @@ test('mixed MSR preserves local topology, coordinates, curves and separate marke
 test('mismatched shells and invalid local indices cannot produce a partial model',()=>{
  assert.throws(()=>readMsr(fixture({missing:true})),/listas de mallas/);
  assert.throws(()=>readMsr(fixture({badIndex:true})),/índice/);
+});
+
+test('inclined text plane preserves mixed geometry and reports unrendered labels',()=>{
+ const model=readMsr(fixture({plane:true}));
+ assert.equal(model.meshes.length,2);
+ assert.equal(model.curves.length,2);
+ assert.match(model.warnings[0],/Anotaciones de texto sin representar — 1/);
+ assert.throws(()=>readMsr(fixture({plane:true,unknown:true})),/plano sin verificar/);
 });
