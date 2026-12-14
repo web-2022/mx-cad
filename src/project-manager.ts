@@ -238,7 +238,7 @@ export class ProjectManager {
                     this.adapter.notice('El archivo permanece en el árbol para consulta individual. No se pudo añadir a la escena: comprueba unidades y avisos del archivo.', true);
                 }
             }
-            else if(this.entries.length>1&&this.entries.some(e=>this.infos.get(e.id)?.msr?.indexed)){this.adapter.notice('Los MSR grandes conservan su malla completa en consulta individual. Los demás archivos permanecen en el árbol; esta vista no los superpone.');}
+            else if(this.entries.length>1&&this.entries.some(e=>this.infos.get(e.id)?.msr?.indexed)){this.adapter.notice('Las mallas grandes conservan su malla completa en consulta individual. Los demás archivos permanecen en el árbol; esta vista no los superpone.');}
             else if (previousActive && models.every(f => /\.(ifc|glb|gltf)$/i.test(f.name))) {
                 const selected = this.selected;
                 await this.activate(this.entries.find(e => e.id === previousActive)!);
@@ -332,7 +332,7 @@ export class ProjectManager {
                 if (!this.docs.has(e.id) && !this.models.has(e.id) && !await this.activate(e))
                     throw Error('No se pudo leer ' + e.file.name);
             this.snapshot();
-            if(cad.some(e=>this.infos.get(e.id)?.msr?.indexed)){this.adapter.notice('Los MSR grandes se consultan individualmente para conservar la malla completa. Los archivos permanecen en el árbol.',true);return false;}
+            if(cad.some(e=>this.infos.get(e.id)?.msr?.indexed)){this.adapter.notice('Las mallas grandes se consultan individualmente para conservar la malla completa. Los archivos permanecen en el árbol.',true);return false;}
             if (blocks.length) {
                 const requested = activeID ?? this.compositeState?.mixed?.active ?? this.active, active = blocks.some(e => e.id === requested) ? requested : blocks[0].id;
                 const input: MixedInput = { active, cad: cad.map(e => ({ id: e.id, name: e.label ?? e.file.name, doc: this.docs.get(e.id)!, opacity: e.opacity, color: e.color })), blocks: blocks.map(e => ({ id: e.id, name: e.label ?? e.file.name, model: this.models.get(e.id)!, state: e.state, opacity: e.opacity, color: e.color })) };
@@ -757,7 +757,7 @@ export class ProjectManager {
                     const info = this.infos.get(e.id);
                     if (info?.items?.length) {
                         const section = document.createElement('details'), title = document.createElement('summary');
-                        title.textContent = (info.msr?'Superficies MSR · ':'Elementos BIM · ') + info.count;
+                        title.textContent = (info.msr?.dxf?'Superficies DXF · ':info.msr?'Superficies MSR · ':'Elementos BIM · ') + info.count;
                         section.append(title);
                         for (const item of info.items)
                             section.append(button(item.name, () => {
@@ -806,11 +806,11 @@ export class ProjectManager {
             heading.textContent = e.label ?? e.file.name;
             panel.append(heading);
             const info = document.createElement('p');
-            const declaredUnit=unitKey(doc?.header?.$INSUNITS??doc?.header?.INSUNITS??doc?.units??model?.units);const assignedUnit=measurementSettings.assignments[e.id];
+            const declaredUnit=unitKey(doc?.header?.$INSUNITS??doc?.header?.INSUNITS??doc?.units??this.infos.get(e.id)?.msr?.units??model?.units);const assignedUnit=measurementSettings.assignments[e.id];
             info.textContent = (e.file.name.split('.').pop() ?? '').toUpperCase() + ' · ' + (declaredUnit?'Unidades declaradas: '+unitDefinitions[declaredUnit].label:assignedUnit?'Unidades asignadas en el proyecto: '+unitDefinitions[assignedUnit].label:'Unidades no declaradas') + ' · ' + (model ? model.count + ' bloques' : doc ? doc.entities.length + ' entidades' : this.infos.has(e.id) ? this.infos.get(e.id).count + ' elementos' : 'Consulta individual') + ' · ' + (e.visible ? 'Visible' : 'Oculto');
             panel.append(info);
             const msr=(doc?.metadata.mxMsrSource??this.infos.get(e.id)?.msr) as import('./msr-import').MsrReport|undefined;
-            if(msr){const summary=document.createElement('p');summary.textContent=`MSR nativo experimental · ${msr.meshes} malla(s) · ${msr.curves??0} curva(s) (${msr.closedCurves??0} cerradas) · ${msr.vertices} vértices · ${msr.triangles} caras. Color uniforme recuperado cuando está declarado y verificado; otros materiales y atributos pueden faltar. ${msr.indexed?'Vista indexada completa; DXF de esta malla grande no disponible.':'La exportación DXF es parcial.'} El original se conserva en el proyecto.`;panel.append(summary);}
+            if(msr){const summary=document.createElement('p');summary.textContent=msr.dxf?`DXF · ${msr.records} caras · ${msr.triangles} triángulos · Vista individual 3D`:`MSR nativo experimental · ${msr.meshes} malla(s) · ${msr.curves??0} curva(s) (${msr.closedCurves??0} cerradas) · ${msr.vertices} vértices · ${msr.triangles} caras. Color uniforme recuperado cuando está declarado y verificado; otros materiales y atributos pueden faltar. ${msr.indexed?'Vista indexada completa; DXF de esta malla grande no disponible.':'La exportación DXF es parcial.'} El original se conserva en el proyecto.`;panel.append(summary);}
             if (doc) {
                 const min = doc.header?.EXTMIN ?? doc.header?.$EXTMIN, max = doc.header?.EXTMAX ?? doc.header?.$EXTMAX;
                 const xyz = (p: any) => p && ['x', 'y', 'z'].every(k => Number.isFinite(p[k])) ? [p.x, p.y, p.z] : undefined;
