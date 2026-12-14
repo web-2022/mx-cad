@@ -169,7 +169,7 @@ function selectSpace(id:string){
 }
 
 
-function measurementContext(){const scene=project?.measurementSceneContext();if(scene)return scene;return{id:project?.activeFileId??('drawing:'+draftStore.activeId),unit:documentModel?.header?.$INSUNITS??documentModel?.header?.INSUNITS??documentModel?.units??(bim&&'modelData'in bim?bim.modelData()?.units:undefined)??draftStore.files.find(f=>f.id===draftStore.activeId)?.units,name:currentName||draftStore.files.find(f=>f.id===draftStore.activeId)?.name||'Dibujo activo'};}
+function measurementContext(){const scene=project?.measurementSceneContext();if(scene)return scene;return{file:project?.measurementFile,id:project?.activeFileId??('drawing:'+draftStore.activeId),unit:documentModel?.header?.$INSUNITS??documentModel?.header?.INSUNITS??documentModel?.units??(bim&&'modelData'in bim?bim.modelData()?.units:undefined)??draftStore.files.find(f=>f.id===draftStore.activeId)?.units,name:currentName||draftStore.files.find(f=>f.id===draftStore.activeId)?.name||'Dibujo activo'};}
 function controls() {
   const unitContext=measurementContext();setMeasurementSource(unitContext.id,unitContext.unit);
   const locked=!!controller||projectBusy;el('viewport').dataset.projectLocked=String(locked);el('draw-menu').inert=locked;for(const id of ['model-tools','cad-edit-tools'])el(id).inert=locked;document.querySelector<HTMLElement>('.properties')!.inert=locked;
@@ -622,7 +622,7 @@ viewport.addEventListener('mx:draftselect',()=>{tools?.clearSelection();bim?.esc
 viewport.addEventListener('mx:draftwindow',()=>tools?.clearSelection());
 
 installMeasurementUI(measurementContext);
-window.addEventListener('mx:unitschange',()=>{tools?.refreshMeasurements();view3D?.refreshMeasurements();if(bim&&'refreshMeasurements'in bim&&typeof bim.refreshMeasurements==='function')bim.refreshMeasurements();if(cursorEvent)viewport.dispatchEvent(new PointerEvent('pointermove',{clientX:cursorEvent.clientX,clientY:cursorEvent.clientY}));});
+window.addEventListener('mx:unitschange',()=>{project?.render(false);tools?.refreshMeasurements();view3D?.refreshMeasurements();if(bim&&'refreshMeasurements'in bim&&typeof bim.refreshMeasurements==='function')bim.refreshMeasurements();if(cursorEvent)viewport.dispatchEvent(new PointerEvent('pointermove',{clientX:cursorEvent.clientX,clientY:cursorEvent.clientY}));});
 el<HTMLInputElement>('component-edit').onchange=()=>{viewport.dataset.vertexEdit=String(el<HTMLInputElement>('component-edit').checked);tools?.clearSelection();view3D?.escape();};
 
 layerPanel=new LayerPanel({doc:()=>documentModel,layers:layersForView,active:()=>activeLayer,setActive:name=>activeLayer=name,owner:()=>currentName||'Sin CAD abierto',session:sessionLayers,drawings:()=>tools?.layerDrawings()??[],readonly:()=>!!controller||projectBusy||!!documentModel?.metadata.mxProjectComposite||!!bim,

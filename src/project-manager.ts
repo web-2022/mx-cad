@@ -61,7 +61,37 @@ export class ProjectManager {
     private saveDestination?: SaveDestination;
     private downloadName?: string;
     get activeFileId(){return this.active;}
-    measurementSceneContext(){if(!this.composite)return undefined;const entries=this.entries.filter(e=>e.visible&&(this.docs.has(e.id)||this.models.has(e.id))),units=entries.map(e=>{const d=this.docs.get(e.id);return unitKey(d?.header?.$INSUNITS??d?.header?.INSUNITS??d?.units??this.models.get(e.id)?.units)??measurementSettings.assignments[e.id];});const common=units.length&&units.every(u=>u&&u===units[0])?units[0]:undefined;return{id:'scene:'+entries.map(e=>e.id).join(','),unit:common,name:'Vista conjunta · '+(common?unitDefinitions[common].label:'unidades no declaradas o incompatibles'),blocked:!common};}
+    get measurementFile() { return this.entries.find(e => e.id === this.active)?.file; }
+
+    private visibleSources() {
+        return this.entries.filter(e => e.visible && (this.docs.has(e.id) || this.models.has(e.id))).map(e => {
+            const d = this.docs.get(e.id);
+            const unit = d?.header?.$INSUNITS ?? d?.header?.INSUNITS ?? d?.units ?? this.models.get(e.id)?.units;
+            return {id:e.id, name:e.file.name, file:e.file, unit, effective:unitKey(unit) ?? measurementSettings.assignments[e.id]};
+        });
+    }
+
+    measurementSceneContext() {
+        if (!this.composite) return undefined;
+        const sources = this.visibleSources();
+        if (sources.length === 1) return sources[0];
+        const common = sources.every(s => s.effective === sources[0]?.effective) ? sources[0]?.effective : undefined;
+        return {id:'scene:'+sources.map(s => s.id).join(','), unit:common,
+            name:'Vista conjunta · '+(common ? unitDefinitions[common].label : 'unidades no declaradas o incompatibles'), blocked:!common};
+    }
+
+    private updateUnitWarning() {
+        const warning = document.getElementById('project-unit-warning')!;
+        const sources = this.composite ? this.visibleSources() : [];
+        const missing = sources.filter(s => !s.effective);
+        const mismatch = new Set(sources.map(s => s.effective).filter(Boolean)).size > 1;
+        warning.hidden = sources.length < 2 || (!missing.length && !mismatch);
+        warning.textContent = warning.hidden ? '' : [
+            mismatch ? 'Unidades distintas. Las coordenadas se muestran sin escalar.' : '',
+            missing.length ? 'Verifica las unidades antes de comparar. Abre cada archivo individualmente y usa «Unidades y medición» para asignarlas. Pendientes — '+missing.map(s=>s.name).join(', ') : ''
+        ].filter(Boolean).join(' ');
+    }
+
     private busy = false;
     private composite = false;
     private compositeState: any = null;
@@ -323,7 +353,7 @@ export class ProjectManager {
                 for (const e of cad)
                     if (!e.visible)
                         this.adapter.fileVisibility?.(e.id, false);
-                this.adapter.notice('Vista conjunta CAD: Model en coordenadas originales. Los Layouts y la edición se consultan en cada archivo.' + (doc.warnings.some(w => w.startsWith('Unidades no declaradas')) ? ' Aviso: hay archivos sin unidades declaradas; compruébalas antes de comparar.' : ''));
+                this.adapter.notice('Vista conjunta CAD: Model en coordenadas originales. Los Layouts y la edición se consultan en cada archivo.');
             }
             this.composite = true;
             this.active = undefined;
@@ -627,6 +657,7 @@ export class ProjectManager {
     }
     private inspect(e: ProjectEntry) { this.adapter.inspect?.(); this.selected = e.id; document.querySelector('.shell')!.classList.add('has-selection', 'has-project-selection'); this.render(false); }
     render(rebuildTree = true) {
+        this.updateUnitWarning();
         const host = document.getElementById('project-tree')!;
         const layerEditor=document.getElementById('cad-edit-tools')!;
         if(rebuildTree){document.querySelector('.sidebar')!.append(layerEditor);host.replaceChildren();}
