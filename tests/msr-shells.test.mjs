@@ -61,3 +61,11 @@ test('inclined text plane preserves mixed geometry and reports unrendered labels
  assert.match(model.warnings[0],/Anotaciones de texto sin representar — 1/);
  assert.throws(()=>readMsr(fixture({plane:true,unknown:true})),/plano sin verificar/);
 });
+test('0x04 directories with shell arrays retain topology and validate indices',()=>{
+ const bytes=fixture();
+ bytes[7]=0x04;
+ assert.deepEqual(readMsr(bytes).meshes,readMsr(fixture()).meshes);
+ const invalid=fixture({badIndex:true});
+ invalid[7]=0x04;
+ assert.throws(()=>readMsr(invalid),/índice/);
+});
