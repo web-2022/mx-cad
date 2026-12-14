@@ -111,8 +111,20 @@ descargas, los siguientes guardados descargan una copia con el nombre elegido.
 **Cargar archivos** incorpora
 planos y modelos al proyecto actual. Estos paquetes incluyen
 copias de los archivos importados, referencias y ajustes, además de los archivos
-de dibujo nuevos. El límite de archivos originales sigue siendo 128 MiB. También
+de dibujo nuevos. También
 se admite un proyecto que contenga únicamente dibujos nuevos.
+
+**Guardar proyecto** incluye hasta 2 GiB de originales en total. Desde 16 MiB,
+el paquete usa el formato binario v3 con bloques de 8 MiB y verificación SHA-256.
+Los proyectos pequeños siguen usando v2. Se pueden abrir proyectos v1 y v2.
+
+**Guardar como vinculado** incluye los ajustes, los dibujos creados y referencias
+a los originales. Conserva los archivos fuente o el RAR. Al abrir el proyecto,
+selecciona los originales en una o varias carpetas y pulsa **Verificar y abrir**.
+Si un archivo cambió de nombre o contenido, el visor detendrá la apertura.
+Con **Guardar como completo** puedes volver a incluir los originales.
+Ctrl+S mantiene la modalidad actual. La capacidad para visualizar cada modelo
+depende del formato y de la memoria disponible.
 
 En **Dibujar** puedes crear puntos, líneas, polígonos, rectángulos, cuadrados,
 circunferencias y figuras 3D sombreadas (esfera, cubo, cilindro y cono).
@@ -143,13 +155,13 @@ confirmados. Guarde `.mxproject` para continuar trabajando en otra sesión.
 
 ### Archivos RAR
 
-**Cargar archivos** admite RAR con modelos o planos compatibles. La extracción se ejecuta en el equipo mediante WebAssembly. Se admiten hasta 512 MiB por archivo comprimido y por contenido compatible extraído. Los RAR cifrados o de varios volúmenes se deben extraer primero. El límite de guardado de archivos dentro de un proyecto sigue siendo 128 MB.
+**Cargar archivos** admite RAR con modelos o planos compatibles. La extracción se ejecuta en el equipo mediante WebAssembly. Se admiten hasta 512 MiB por archivo comprimido y por contenido compatible extraído (768 MiB si solo se extrae un DXF). Los RAR cifrados o de varios volúmenes se deben extraer primero.
 
 ### Modelos DM grandes
 
 Abre el `.dm` extraído directamente en **Cargar archivos**. A partir de 128 MiB, MX CAD abre automáticamente la vista general del archivo completo y lee el DM local por páginas. Usa **Ver sector cargado** si quieres consultar los registros en orden. Usa **Anterior**, **Siguiente** o **Ir al registro** para navegar por el orden del archivo, o **Buscar por coordenadas XYZ** para cargar centros de bloques dentro de un rango en coordenadas de mundo. La búsqueda puede recorrer el archivo completo y se puede cancelar. Si el rango supera la capacidad de un sector, **Siguiente** continúa la búsqueda.
 
-Los filtros, estadísticas y exportaciones CSV se aplican al sector cargado. Los DM grandes se consultan individualmente. El proyecto portátil conserva su límite existente de 128 MB de archivos; el RAR conserva su límite de extracción. Se admite el mismo formato DM heredado de 32 o 64 bits que utiliza el lector ordinario.
+Los filtros, estadísticas y exportaciones CSV se aplican al sector cargado. Los DM grandes se consultan individualmente. El proyecto completo admite hasta 2 GiB de originales. Se admite el mismo formato DM heredado de 32 o 64 bits que utiliza el lector ordinario.
 
 En **Vista general**, el visor recorre el DM completo y muestra hasta 12.000 grupos de bloques. Los colores indican la cantidad por grupo y las cajas muestran su extensión aproximada. Haz doble clic en un grupo para abrir sus bloques originales. Si hay más de un sector de detalle, usa **Siguiente**. Los filtros por atributos, las propiedades individuales y el CSV están disponibles en el detalle.
 

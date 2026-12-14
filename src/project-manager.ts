@@ -1,14 +1,15 @@
+import {expandArchives} from './project-rar';
 import {measurementSettings,restoreMeasurementSettings,unitKey,unitDefinitions} from './measurement-units';
 import {largeDm} from './datamine-sectors';
 import {draftStore,validateDrafts} from './drafting-data';
 import type { Blocks } from './block-data';
 import type { MixedInput } from './mixed-types';
-import { readProject, writeProject, modelFile, type ProjectEntry } from './project-data';
+import { loadPackage, savePackage, writeProject, modelFile, type ProjectEntry } from './project-data';
 import { blockBounds } from './mixed-coordinates';
 import { sheetsOf } from './drawing-spaces';
 import { combineCad } from './project-cad';
 import type { CadDocument } from './vendor/cad/core/types';
-type SaveDestination = {name: string; requestPermission?(options:{mode:'readwrite'}):Promise<PermissionState>; createWritable(): Promise<{write(data: string): Promise<void>; close(): Promise<void>; abort(): Promise<void>}>};
+type SaveDestination = {name: string; requestPermission?(options:{mode:'readwrite'}):Promise<PermissionState>; createWritable(): Promise<{write(data: string|Blob): Promise<void>; close(): Promise<void>; abort(): Promise<void>}>};
 type SavePicker = (options: {
     id: string;
     suggestedName: string;
@@ -58,6 +59,7 @@ export class ProjectManager {
     private selected?: string;
     private saved = '';
     private projectName = 'proyecto.mxproject';
+    private linked = false;
     private saveDestination?: SaveDestination;
     private downloadName?: string;
     get activeFileId(){return this.active;}
@@ -100,6 +102,7 @@ export class ProjectManager {
     constructor(private adapter: Adapter) {
         window.addEventListener('mx:draftchange',()=>this.render(false));
         document.getElementById('save-project-top')!.onclick = () => void this.save();
+        document.getElementById('save-alternate')!.onclick=()=>void this.save(!this.linked);
         this.installMenu();
         document.getElementById('open-project-top')!.onclick = () => void this.openProject();
         (document.getElementById('project-input') as HTMLInputElement).onchange = e => {
@@ -184,7 +187,7 @@ export class ProjectManager {
             e.resources.push(file);
         }
     }
-    reset() { this.saveDestination = undefined; this.downloadName = undefined; draftStore.files=[];draftStore.activeId=undefined;window.dispatchEvent(new Event('mx:drafts-restored'));
+    reset() { this.linked=false; this.saveDestination = undefined; this.downloadName = undefined; draftStore.files=[];draftStore.activeId=undefined;window.dispatchEvent(new Event('mx:drafts-restored'));
         this.entries = []; this.active = undefined; this.selected = undefined; this.composite = false; this.compositeState = null; this.docs.clear(); this.models.clear(); this.infos.clear(); this.render(); }
     async add(files: File[]) {
         if (this.busy)
@@ -375,11 +378,11 @@ export class ProjectManager {
         const state = this.adapter.capture().state;
         void this.combine(false, id, state);
     }
-    private askDownloadName() {
+    private askDownloadName(suggested=this.projectName) {
         const dialog = document.getElementById('save-project-dialog') as HTMLDialogElement;
         const form = dialog.querySelector('form')!;
         const input = document.getElementById('project-name') as HTMLInputElement;
-        input.value = this.projectName.replace(/\.mxproject$/i, '');
+        input.value = suggested.replace(/\.mxproject$/i, '');
         input.setCustomValidity('');
         input.oninput = () => input.setCustomValidity('');
         return new Promise<string | undefined>(resolve => {
@@ -412,11 +415,12 @@ export class ProjectManager {
             if (!(error instanceof DOMException && error.name === 'SecurityError')) throw error;
         }
     }
-    private async writeProjectFile(text: string, name: string, destination?: SaveDestination) {
+    private async writeProjectFile(text: string|Blob, name: string, destination?: SaveDestination) {
         if (destination) {
             const writer = await destination.createWritable();
             try {
-                await writer.write(text);
+                if(typeof text==='string')await writer.write(text);
+                else for(let i=0;i<text.size;i+=8*1024**2)await writer.write(text.slice(i,i+8*1024**2));
                 await writer.close();
             } catch (error) {
                 await writer.abort().catch(() => {});
@@ -424,31 +428,35 @@ export class ProjectManager {
             }
             return;
         }
-        const url = URL.createObjectURL(new Blob([text], {type:'application/json'}));
+        const url = URL.createObjectURL(typeof text==='string'?new Blob([text], {type:'application/json'}):text);
         const link = document.createElement('a');
         link.href = url;
         link.download = name;
         link.click();
-        setTimeout(() => URL.revokeObjectURL(url), 1000);
+        setTimeout(() => URL.revokeObjectURL(url), 60000);
     }
-    private async save(): Promise<'saved' | 'downloaded' | undefined> {
+    private async save(linked=this.linked): Promise<'saved' | 'downloaded' | undefined> {
         if (this.busy || !this.hasContent) return;
         this.busy = true;
         try {
             this.render();
-            const destination = this.saveDestination ?? await this.pickDestination(this.projectName);
+            const changing=linked!==this.linked;
+            const suggested=changing?this.projectName.replace(/(-vinculado|-completo)?\.mxproject$/i,linked?'-vinculado.mxproject':'-completo.mxproject'):this.projectName;
+            const destination = (changing?undefined:this.saveDestination) ?? await this.pickDestination(suggested);
             if(destination?.requestPermission && await destination.requestPermission({mode:'readwrite'})!=='granted')
                 throw new DOMException('Permiso de escritura rechazado.', 'NotAllowedError');
-            const name = destination?.name ?? this.downloadName ?? await this.askDownloadName();
+            const name = destination?.name ?? (changing?undefined:this.downloadName) ?? await this.askDownloadName(suggested);
             if (!name) return;
             this.snapshot();
-            const text = await writeProject(this.entries, this.active, this.adapter.light(), this.composite, this.composite ? this.compositeState : null, { measurements:measurementSettings, drawings: draftStore.files, activeDrawing: draftStore.activeId??null, selected: this.selected??null, rightCollapsed: document.querySelector('.shell')!.classList.contains('right-collapsed'), leftCollapsed: document.querySelector('.shell')!.classList.contains('left-collapsed') });
+            const text = await savePackage(linked,label=>this.adapter.notice("Verificando "+label),this.entries, this.active, this.adapter.light(), this.composite, this.composite ? this.compositeState : null, { measurements:measurementSettings, drawings: draftStore.files, activeDrawing: draftStore.activeId??null, selected: this.selected??null, rightCollapsed: document.querySelector('.shell')!.classList.contains('right-collapsed'), leftCollapsed: document.querySelector('.shell')!.classList.contains('left-collapsed') });
+            this.adapter.notice('Guardando proyecto…');
             await this.writeProjectFile(text, name, destination);
+            this.linked=linked;
             this.projectName = name;
             this.saveDestination = destination;
             this.downloadName = destination?undefined:name;
             this.saved = this.fingerprint();
-            this.adapter.notice(destination ? 'Proyecto guardado: ' + name : 'Descarga iniciada: ' + name + ' · copia del proyecto');
+            this.adapter.notice((destination ? 'Proyecto guardado: ' + name : 'Descarga iniciada: ' + name + ' · copia del proyecto')+(linked?' · Vinculado. Conserva los originales.':''));
             return destination ? 'saved' : 'downloaded';
         } catch (error) {
             if (this.saveDestination && error instanceof DOMException &&
@@ -492,9 +500,7 @@ export class ProjectManager {
         let viewChanged = false;
         const previous = { entries: this.entries, active: this.active, docs: this.docs, models: this.models, infos: this.infos, selected: this.selected, composite: this.composite, state: this.compositeState };
         try {
-            if (file.size > 192 * 1024 * 1024)
-                throw Error('Proyecto demasiado grande.');
-            const p = await readProject(await file.text());
+            const p = await loadPackage(file,chooseOriginals,label=>this.adapter.notice('Verificando '+label));
             const restoredDrafts=validateDrafts(p.ui?.drawings??[]);
             const restoredMeasurements=p.ui?.measurements??null;
             this.entries = p.entries;
@@ -524,6 +530,7 @@ export class ProjectManager {
             }
             restoreMeasurementSettings(restoredMeasurements);window.dispatchEvent(new Event('mx:unitschange'));draftStore.files=restoredDrafts;draftStore.activeId=restoredDrafts.find(d=>d.id===p.ui?.activeDrawing)?.id;window.dispatchEvent(new Event('mx:drafts-restored'));
             this.saved = this.fingerprint();
+            this.linked=p.linked;
             this.projectName = file.name;
             this.saveDestination = destination;
             this.downloadName = undefined;
@@ -880,6 +887,11 @@ export class ProjectManager {
         document.getElementById('file-count')!.textContent = (this.entries.length+draftStore.files.length) + ' archivo(s) en proyecto';
         const saveButton = document.getElementById('save-project-top')!;
         saveButton.textContent = this.saveDestination || this.downloadName ? 'Guardar proyecto' : 'Guardar proyecto…';
+        if(this.linked)saveButton.textContent='Guardar vinculado'+(this.saveDestination||this.downloadName?'':'…');
+        const alt=document.getElementById('save-alternate') as HTMLButtonElement;
+        alt.textContent=this.linked?'Guardar como completo…':'Guardar como vinculado…';
+        alt.title=this.linked?'Incluir los originales hasta 2 GiB':'Guardar solo referencias y ajustes. Al abrir se piden los originales.';
+        alt.disabled=this.busy||!this.hasContent||(!this.linked&&!this.entries.length);
         saveButton.title = this.saveDestination ? 'Actualizar ' + this.saveDestination.name : this.downloadName ? 'Descargar una copia con el nombre ' + this.downloadName : 'Elegir dónde guardar el proyecto';
         this.adapter.locked?.(this.busy);
     }
@@ -934,4 +946,37 @@ export class ProjectManager {
             this.render();
         }
     }
+}
+
+async function chooseOriginals(names:string[]){
+    const dialog=document.createElement('dialog');
+    dialog.id='linked-originals';
+    dialog.innerHTML='<h2>Proyecto vinculado</h2><p>Selecciona los originales o el RAR que los contiene. Puedes añadir archivos de varias carpetas. Se verificará su contenido antes de abrir el proyecto.</p><ul style="max-height:25vh;overflow:auto;overflow-wrap:anywhere"></ul><input type="file" multiple aria-label="Añadir originales"><p role="status"></p><button disabled>Verificar y abrir</button> <button>Cancelar</button>';
+    const list=dialog.querySelector('ul')!;
+    for(const name of names){
+        const item=document.createElement('li');
+        item.textContent=name;
+        list.append(item);
+    }
+    const selected:File[]=[];
+    const input=dialog.querySelector('input')!;
+    const [accept,cancel]=dialog.querySelectorAll('button');
+    input.onchange=()=>{
+        selected.push(...Array.from(input.files??[]));
+        input.value='';
+        accept.disabled=!selected.length;
+        dialog.querySelector('[role=status]')!.textContent=selected.map(f=>f.name).join(', ');
+    };
+    document.body.append(dialog);
+    await new Promise<void>((resolve,reject)=>{
+        accept.onclick=()=>dialog.close('open');
+        cancel.onclick=()=>dialog.close();
+        dialog.onclose=()=>{
+            dialog.remove();
+            if(dialog.returnValue==='open')resolve();
+            else reject(new DOMException('Selección cancelada','AbortError'));
+        };
+        dialog.showModal();
+    });
+    return expandArchives(selected,new AbortController());
 }
