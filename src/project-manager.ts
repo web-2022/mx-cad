@@ -1,3 +1,4 @@
+import {msrTint} from './msr-scene';
 import {expandArchives} from './project-rar';
 import {measurementSettings,restoreMeasurementSettings,unitKey,unitDefinitions} from './measurement-units';
 import {largeDm} from './datamine-sectors';
@@ -25,6 +26,7 @@ function projectFilename(value: string) {
 }
 
 interface Adapter {
+    jointMsr(entries:ProjectEntry[]):Promise<void>;
     locked?(busy:boolean):void;
     open(file: File, companions: File[], state: any): Promise<boolean>;
     context?(): {
@@ -65,8 +67,18 @@ export class ProjectManager {
     get activeFileId(){return this.active;}
     get measurementFile() { return this.entries.find(e => e.id === this.active)?.file; }
 
+    private get nativeScene(){
+        const sources=this.entries.filter(e=>!/\.(ifc|glb|gltf)$/i.test(e.file.name));
+        return sources.length>1&&sources.every(e=>/\.msr%?$/i.test(e.file.name))&&sources.some(e=>this.infos.get(e.id)?.msr?.indexed);
+    }
+    private msrColor(e:ProjectEntry){
+        if(this.composite&&this.nativeScene&&/\.msr%?$/i.test(e.file.name)){
+            return msrTint(this.entries.filter(x=>/\.msr%?$/i.test(x.file.name)).indexOf(e));
+        }
+        return undefined;
+    }
     private visibleSources() {
-        return this.entries.filter(e => e.visible && (this.docs.has(e.id) || this.models.has(e.id))).map(e => {
+        return this.entries.filter(e => e.visible && (this.docs.has(e.id) || this.models.has(e.id) || this.infos.get(e.id)?.msr?.indexed)).map(e => {
             const d = this.docs.get(e.id);
             const unit = d?.header?.$INSUNITS ?? d?.header?.INSUNITS ?? d?.units ?? this.models.get(e.id)?.units;
             return {id:e.id, name:e.file.name, file:e.file, unit, effective:unitKey(unit) ?? measurementSettings.assignments[e.id]};
@@ -225,7 +237,7 @@ export class ProjectManager {
                 }else added.push(e);
             }
             if(!added.length)return;
-            if (!this.entries.some(e=>largeDm(e.file)||this.infos.get(e.id)?.msr?.indexed) && this.entries.filter(e => /\.(dwg|dxf|msr%?|dm|dmx|csv|txt|tsv)$/i.test(e.file.name)).length > 1) {
+            if (this.nativeScene || !this.entries.some(e=>largeDm(e.file)||this.infos.get(e.id)?.msr?.indexed) && this.entries.filter(e => /\.(dwg|dxf|msr%?|dm|dmx|csv|txt|tsv)$/i.test(e.file.name)).length > 1) {
                 if (!await this.combine(true, undefined, previousScene)) {
                     const all = this.entries, selection = this.selected;
                     this.entries = all.filter(e => previousIDs.has(e.id));
@@ -309,7 +321,8 @@ export class ProjectManager {
             this.active = undefined;
             this.composite = false;
             if (this.entries.length) {
-                if (this.entries.some(e => /\.(dwg|dxf|msr%?|dm|dmx|csv|txt|tsv)$/i.test(e.file.name)))
+                if(this.entries.length===1&&/\.msr%?$/i.test(this.entries[0].file.name))await this.select(this.entries[0].id);
+                else if (this.entries.some(e => /\.(dwg|dxf|msr%?|dm|dmx|csv|txt|tsv)$/i.test(e.file.name)))
                     await this.combine(false, undefined, preserve);
                 else
                     await this.select(this.entries[Math.min(index, this.entries.length - 1)].id);
@@ -332,9 +345,17 @@ export class ProjectManager {
         try {
             const cad = this.entries.filter(e => /\.(dwg|dxf|msr%?)$/i.test(e.file.name)), blocks = this.entries.filter(e => /\.(dm|dmx|csv|txt|tsv)$/i.test(e.file.name));
             for (const e of [...cad, ...blocks])
-                if (!this.docs.has(e.id) && !this.models.has(e.id) && !await this.activate(e))
+                if (!this.docs.has(e.id) && !this.models.has(e.id) && !this.infos.get(e.id)?.msr?.indexed && !await this.activate(e))
                     throw Error('No se pudo leer ' + e.file.name);
             this.snapshot();
+            if(this.nativeScene){
+                await this.adapter.jointMsr(cad);
+                this.composite=true;
+                this.active=undefined;
+                this.selected=activeID??this.selected??cad[0].id;
+                this.snapshot();
+                return true;
+            }
             if(cad.some(e=>this.infos.get(e.id)?.msr?.indexed)){this.adapter.notice('Las mallas grandes se consultan individualmente para conservar la malla completa. Los archivos permanecen en el árbol.',true);return false;}
             if (blocks.length) {
                 const requested = activeID ?? this.compositeState?.mixed?.active ?? this.active, active = blocks.some(e => e.id === requested) ? requested : blocks[0].id;
@@ -695,7 +716,10 @@ export class ProjectManager {
                 visible.setAttribute('aria-label', 'Mostrar archivo ' + (e.label ?? e.file.name));
                 visible.onclick = event => event.stopPropagation();
                 visible.onchange = () => void this.visibility(e, visible.checked);
-                summary.append(visible, button('▣ ' + (e.label ?? e.file.name), () => this.inspect(e)));
+                const fileButton=button('▣ ' + (e.label ?? e.file.name), () => this.inspect(e));
+                const tint=this.msrColor(e);
+                if(tint)fileButton.style.borderLeft='5px solid '+(e.color??tint);
+                summary.append(visible,fileButton);
                 if (/\.(ifc|glb|gltf)$/i.test(e.file.name)) {
                     const badge = document.createElement('span');
                     badge.className = 'badge';
@@ -705,6 +729,11 @@ export class ProjectManager {
                 }
                 branch.append(summary);
                 if (!e.expanded) {
+                    host.append(branch);
+                    continue;
+                }
+                if(this.composite&&this.nativeScene&&/\.msr%?$/i.test(e.file.name)){
+                    branch.append(button('Abrir individualmente',()=>void this.select(e.id)));
                     host.append(branch);
                     continue;
                 }
@@ -844,7 +873,7 @@ export class ProjectManager {
             }
             if (model && this.composite && e.id !== scene?.mixed?.active)
                 panel.append(button('Editar filtros, leyendas y cortes', () => this.changeActiveBlock(e.id)));
-            if (scene?.mixed?.settings[e.id] || this.composite && doc) {
+            if (scene?.mixed?.settings[e.id] || this.composite && (doc||this.nativeScene&&/\.msr%?$/i.test(e.file.name))) {
                 const label = document.createElement('label');
                 label.textContent = 'Opacidad visual de superficies ';
                 const opacity = document.createElement('input');
@@ -858,10 +887,10 @@ export class ProjectManager {
                 label.append(opacity);
                 const color = document.createElement('input');
                 color.type = 'color';
-                color.value = e.color ?? '#ffffff';
+                color.value = e.color ?? this.msrColor(e) ?? '#ffffff';
                 color.setAttribute('aria-label', 'Color visual de ' + (e.label ?? e.file.name));
                 color.onchange = () => { e.color = color.value; void this.appearance(e); };
-                panel.append(label, color, button('Color original', () => { e.color = undefined; color.value = '#ffffff'; void this.appearance(e); }));
+                panel.append(label, color, button('Color original', () => { e.color = undefined; color.value = this.msrColor(e)??'#ffffff'; void this.appearance(e); }));
             }
             const rename = document.createElement('input');
             rename.value = e.label ?? e.file.name;
@@ -904,6 +933,11 @@ export class ProjectManager {
     } }
     private async openSpace(e: ProjectEntry, id: string) { await this.select(e.id); this.adapter.space?.(id); }
     private async appearance(e: ProjectEntry) {
+        const tint=this.msrColor(e);
+        if(tint){
+            const label=document.querySelector<HTMLElement>('[data-file="'+CSS.escape(e.id)+'"]>summary button');
+            if(label)label.style.borderLeftColor=e.color??tint;
+        }
         if (this.adapter.context && !this.adapter.context().mixed) {
             this.adapter.fileAppearance?.(e.id, e.color, e.opacity);
             return;

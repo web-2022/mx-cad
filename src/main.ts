@@ -1,3 +1,4 @@
+import {msrScene,type NativeModel} from './msr-scene';
 import {expandArchives} from './project-rar';
 import {importSurface} from './dxf-surface-import';
 import {rebaseOrbitPivot} from './orbit-camera';
@@ -233,7 +234,7 @@ function closeBim(){
   bim?.destroy();bim=undefined;bimHost?.remove();bimHost=undefined;
   el('viewer-bim').hidden=true;document.querySelector('.shell')!.classList.remove('bim-mode');el('layout-tabs').hidden=false;document.querySelector('.viewer-title span')!.textContent='Proyección superior · Geometría y capas';
 }
-async function openBim(file:File,companions:File[],state?:any,native?:{result:import('./msr').MsrResult;report:MsrReport}){
+async function openBim(file:File,companions:File[],state?:any,native?:NativeModel){
   if(!file.size){notice('El archivo está vacío.',true);return;}
   controller=new AbortController();const signal=controller.signal;controls();el('busy').hidden=false;el('notice').hidden=true;el('progress-text').textContent='Abriendo modelo 3D…';
   const host=document.createElement('div');host.className='bim-surface';host.style.visibility='hidden';el('viewer-bim').append(host);
@@ -241,14 +242,20 @@ async function openBim(file:File,companions:File[],state?:any,native?:{result:im
   try{
     const blockFile=/\.(dm|dmx|csv|txt|tsv)$/i.test(file.name);
     if(blockFile){const {BlockViewer}=await import('./block-viewer');candidate=new BlockViewer(host);}else{const {BimViewer}=await import('./bim-viewer');candidate=new BimViewer(host,!!native);}
-    if(signal.aborted)throw new DOMException('Cancelado','AbortError');const result=native?await (candidate as BimViewer).loadNativeMsr(file,native.result,native.report,signal):await (candidate as any).load(file,companions,signal,(message:string)=>el('progress-text').textContent=message,state?.block?.tableSpec,state?.block?.dmSector);
+    if(signal.aborted)throw new DOMException('Cancelado','AbortError');const result=native?await (candidate as BimViewer).loadNativeMsr(file,native.result,native.report,signal,native.parts):await (candidate as any).load(file,companions,signal,(message:string)=>el('progress-text').textContent=message,state?.block?.tableSpec,state?.block?.dmSector);
     closeBim();document.querySelector('.shell')!.classList.remove('project-composite');view3D?.destroy();view3D=undefined;is3D=false;bim=candidate;bimHost=host;if('mountTools'in candidate)candidate.mountTools(el('model-tools'));viewer.clear();documentModel=undefined;originalFile=undefined;active=false;sourceStyleDirty=false;tools?.reset(true);host.style.visibility='';el('viewer-bim').hidden=false;document.querySelector('.shell')!.classList.add('bim-mode');
     el('wire-info').hidden=true;el('viewer').hidden=true;el('viewer-paper').hidden=true;el('viewer-3d').hidden=true;el('empty').hidden=true;el('paper-info').hidden=true;el('drawing-region').hidden=true;el('layout-tabs').hidden=true;
     document.querySelectorAll<HTMLElement>('.cad-overlay,.cad-command').forEach(n=>n.hidden=true);el('viewport').dataset.view3d='true';
     document.querySelector('.viewer-title span')!.textContent='Modelo 3D · Elementos y propiedades';el('tab').textContent=file.name;el('mode-badge').textContent='MODELO BIM · 3D';el('view-label').textContent=result.format+' · 3D';el('view-hint').textContent='Arrastrar: girar · Botón derecho: desplazar · Rueda: zoom';el('zoom-label').textContent='3D';el('coordinates').textContent='MODELO BIM · LOCAL';
     currentName=file.name;fileRevision++;el('context-name').textContent=file.name;el('status').textContent=`${result.format} · ${result.count} elementos · Procesamiento local`;
-    candidate.background(document.querySelector('.shell')!.classList.contains('light-view'));requestAnimationFrame(()=>bim?.fit());
-    if(native?.report.dxf){
+    candidate.background(document.querySelector('.shell')!.classList.contains('light-view'));if(native?.parts)candidate.fit();else requestAnimationFrame(()=>{if(bim===candidate)bim?.fit()});
+    if(native?.parts){
+      const r=native.report;
+      el('mode-badge').textContent='MSR · ESCENA CONJUNTA';
+      el('coordinates').textContent='MSR · COORDENADAS ORIGINALES';
+      el('status').textContent= native.parts.length+' archivos · '+r.meshes+' mallas · '+r.triangles+' triángulos · '+r.curves+' curvas';
+      notice('MSR en coordenadas originales. Activa u oculta cada archivo en el árbol. '+r.warnings.filter(w=>w.includes('Anotaciones de texto')).join(' '));
+    }else if(native?.report.dxf){
       el('mode-badge').textContent='DXF · 3D';
       el('view-label').textContent='DXF · MALLA COMPLETA';
       el('coordinates').textContent='DXF · COORDENADAS ORIGINALES';
@@ -512,9 +519,24 @@ window.addEventListener('pointerdown',e=>{if(viewport.contains(e.target as Node)
 el('clear').onclick=()=>void project?.newProject();
 project=new ProjectManager({
  locked:busy=>{projectBusy=busy;controls();},
- fileAppearance:(id,color,opacity)=>view3D?.setProjectStyle(id,color,opacity),
+ jointMsr:async entries=>{
+   const operation=new AbortController();
+   controller=operation;el('busy').hidden=false;controls();
+   try{
+     const native=await msrScene(entries,operation.signal,s=>el('progress-text').textContent=s);
+     const revision=fileRevision;
+     await openBim(entries[0].file,[],undefined,native);
+     if(revision===fileRevision)throw Error('No se pudo abrir la escena MSR.');
+     currentName='Proyecto · MSR';
+     el('tab').textContent=el('context-name').textContent=currentName;
+   }finally{controller=undefined;el('busy').hidden=true;controls();}
+ },
+ fileAppearance:(id,color,opacity)=>{
+   if(bim&&'setSourceStyle'in bim)bim.setSourceStyle(id,color,opacity);
+   else view3D?.setProjectStyle(id,color,opacity);
+ },
  context:()=>({mixed:bim&&'getMixedSession'in bim?bim.getMixedSession():undefined}),
- fileVisibility:(id,visible)=>{if(bim&&'setFileVisible'in bim){el('viewport').classList.remove('file-view-hidden');bim.setFileVisible(visible);return true;}const mapping=documentModel?.metadata.mxSourceLayers as Record<string,{id:string;visible:boolean;frozen:boolean}>|undefined;if(!mapping&&documentModel&&!documentModel.metadata.mxProjectComposite){el('viewport').classList.toggle('file-view-hidden',!visible);if(!visible)tools?.escape();controls();return true;}if(!mapping||!view3D||!documentModel)return false;const states=(documentModel.metadata.mxFileVisibility??={}) as Record<string,boolean>;states[id]=visible;for(const [key,source]of Object.entries(mapping))if(source.id===id&&documentModel.layers[key]){documentModel.layers[key].isVisible=visible&&source.visible;documentModel.layers[key].isFrozen=source.frozen;}view3D.updateAppearance();return true;},
+ fileVisibility:(id,visible)=>{if(bim&&'setFileVisible'in bim){el('viewport').classList.remove('file-view-hidden');bim.setFileVisible(visible,id);return true;}const mapping=documentModel?.metadata.mxSourceLayers as Record<string,{id:string;visible:boolean;frozen:boolean}>|undefined;if(!mapping&&documentModel&&!documentModel.metadata.mxProjectComposite){el('viewport').classList.toggle('file-view-hidden',!visible);if(!visible)tools?.escape();controls();return true;}if(!mapping||!view3D||!documentModel)return false;const states=(documentModel.metadata.mxFileVisibility??={}) as Record<string,boolean>;states[id]=visible;for(const [key,source]of Object.entries(mapping))if(source.id===id&&documentModel.layers[key]){documentModel.layers[key].isVisible=visible&&source.visible;documentModel.layers[key].isFrozen=source.frozen;}view3D.updateAppearance();return true;},
  selectItem:id=>{if(bim&&'selectItem'in bim)bim.selectItem(id);},
  inspect:()=>{tools?.clearSelection();bim?.escape();},
  space:id=>selectSpace(id),
