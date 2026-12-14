@@ -11,7 +11,7 @@ export interface MsrResult {markers?:Float64Array[];meshes:MsrMesh[];curves:MsrC
 interface RecordBlock {offset:number;type:number;data:number;end:number;allocated:boolean}
 export function readMsr(bytes:Uint8Array):MsrResult{
  const signature=[0x11,0x15,0xd0,0x0b,0xed,0,0];
- if(bytes.length<22||![4,0x64].includes(bytes[7])||!signature.every((v,i)=>bytes[i]===v))throw Error('No es un recurso MSR del perfil binario compatible.');
+ if(bytes.length<22||![4,0x14,0x64].includes(bytes[7])||!signature.every((v,i)=>bytes[i]===v))throw Error('No es un recurso MSR del perfil binario compatible.');
  if(bytes.length>128*1024*1024)throw Error('El lector MSR admite hasta 128 MiB por archivo.');
  const records:RecordBlock[]=[],view=new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength);
  for(let at=0;at<bytes.length;){
@@ -32,7 +32,7 @@ export function readMsr(bytes:Uint8Array):MsrResult{
  const hasWord=(word:string)=>{const pattern=new TextEncoder().encode(word);return active.some(r=>{outer:for(let i=r.data;i+pattern.length<=r.end;i++){for(let j=0;j<pattern.length;j++)if(bytes[i+j]!==pattern[j])continue outer;return true;}return false;});};
  if(!directory&&!active.some(r=>r.end-r.data===4&&[0x02,0x54,0x89,0x67].every((v,i)=>bytes[r.data+i]===v)))throw Error('La arquitectura binaria de este MSR no está verificada por el lector experimental.');
  if(directory&&bytes[7]===0x64)return readShells(bytes,records);
- if(bytes[7]!==4)throw Error('Directorio MSR no compatible.');
+ if(bytes[7]!==4&&!(directory&&bytes[7]===0x14&&(hasWord('polyline')||hasWord('polygon'))))throw Error('Directorio MSR no compatible.');
  if(hasWord('polygon')||hasWord('polyline')){let parsed:ReturnType<typeof readMsrCurves>;try{parsed=readMsrCurves(bytes,records);}catch(error){throw Error('MSR de polígonos o polilíneas no compatible: '+(error instanceof Error?error.message:String(error)));}return {...parsed,meshes:[],records:records.length,warnings:['MSR experimental: curvas abiertas y polígonos con directorio de recursos verificado. No implica compatibilidad general con MinePlan/MineSight.','Unidades MSR no declaradas: las coordenadas se conservan sin escalar. Asigna las unidades en General → Unidades y medición.','Se conservan puntos, cierres y etiquetas de plano. Colores, materiales, atributos propietarios y estilos no se recuperan. El original se conserva en el proyecto.','Guardar como DXF exporta la geometría compatible y sus ediciones; no escribe MSR ni preserva sus datos propietarios.']};}
  if(!hasWord('dorigin'))throw Error('El recurso no declara el origen de precisión compatible.');
  if(!hasWord('Point_List')||!hasWord('Face_List'))throw Error('MSR válido, pero sin una declaración de malla triangular compatible. Los puntos, líneas y otros objetos aún no se leen.');

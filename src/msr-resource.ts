@@ -53,10 +53,19 @@ export function readMsrCurves(bytes:Uint8Array,records:MsrRecord[]):{curves:MsrC
  const {block,resource,packed,dict,resources,geometry,origin}=readMsrResource(bytes,records);
  type Resource=ReturnType<typeof resource>;
  const curves:MsrCurve[]=[],visited=new Set<number>(),pointRecords=new Set<number>();let total=0;
- const visit=(r:Resource,depth:number)=>{
+ const visit=(r:Resource,depth:number,localUp?:number)=>{
   if(depth>16||visited.has(r.id))fail('referencia cíclica o duplicada en la geometría.');visited.add(r.id);const fields=dict(r);
   const label=fields.get('*Filter_Label');let name='MSR_CURVAS';
   if(label){if(label.type!==7)fail('etiqueta no compatible.');if(label.value){const b=block(label.value);if(b[0]!==3||b.subarray(1).some(v=>v>127))fail('etiqueta no verificada.');name=new TextDecoder().decode(b.subarray(1));}}
+  const options=fields.get('options');
+  if(options){
+   if(options.type!==7||localUp===undefined)throw Error('Opciones de plano sin verificar.');
+   const payload=block(options.value);
+   if(payload[0]!==3||payload.subarray(1).some(byte=>byte<32||byte>126))fail('opciones de plano no válidas.');
+   const text=new TextDecoder().decode(payload.subarray(1));
+   if(!text.startsWith('label=')||text.length<=6)fail('etiqueta de plano desconocida.');
+   name=text.slice(6);
+  }
   const plane=fields.get('*WorldPlane');let elevation:number|undefined;
   if(plane){if(plane.type!==10)fail('plano no compatible.');const b=block(plane.value);if(b.length!==32)fail('plano de trabajo inválido.');const dv=new DataView(b.buffer,b.byteOffset,b.length),p=Array.from({length:4},(_,i)=>dv.getFloat64(i*8,true));if(!p.every(Number.isFinite)||p[0]!==0||p[1]!==0||p[2]!==1)fail('orientación del plano no verificada.');elevation=-p[3];}
   for(const [key,field]of fields){
@@ -68,12 +77,21 @@ export function readMsrCurves(bytes:Uint8Array,records:MsrRecord[]):{curves:MsrC
      if(pointRecords.has(offset))fail('buffer de curva compartido no compatible.');pointRecords.add(offset);const data=block(offset),count=data.length/12;
      if(!Number.isInteger(count)||count<(key==='polygon'?3:2))fail('buffer de coordenadas incompleto.');if((total+=count)>1000000)fail('más de un millón de vértices; no se omitió geometría.');
      const dv=new DataView(data.buffer,data.byteOffset,data.length),positions=new Float64Array(count*3);
-     for(let i=0;i<count;i++){const x=dv.getFloat32(i*12,true),up=dv.getFloat32(i*12+4,true),north=dv.getFloat32(i*12+8,true);if(![x,up,north].every(Number.isFinite))fail('coordenadas no finitas.');positions.set([origin[0]+x,origin[1]+north,origin[2]+up],i*3);if(elevation!==undefined&&Math.abs(origin[2]+up-elevation)>1e-5)fail('elevación de curva incompatible con su plano.');}
+     for(let i=0;i<count;i++){const x=dv.getFloat32(i*12,true),up=dv.getFloat32(i*12+4,true),north=dv.getFloat32(i*12+8,true);if(![x,up,north].every(Number.isFinite))fail('coordenadas no finitas.');if(localUp!==undefined&&Math.abs(up-localUp)>0.000005+Math.abs(localUp)*2**-24)fail('coordenada fuera del plano local.');
+     positions.set([origin[0]+x,origin[1]+north,origin[2]+up],i*3);if(elevation!==undefined&&Math.abs(origin[2]+up-elevation)>1e-5)fail('elevación de curva incompatible con su plano.');}
      curves.push({positions,closed:key==='polygon',name,pointRecord:offset,resourceId:r.id});
     }
    }else if(key.startsWith('##pln_eqn:')||key==='##3d'){
-    if(field.type!==11||!field.value)fail('geometría sin referencia válida.');const child=resource(field.value);if(child.parent!==r.id)fail('objeto sin pertenencia verificable.');visit(child,depth+1);
-   }else if(!['architecture','dorigin','origin','*Filter_Label','*Texture_Siro_Flag','*WorldPlane'].includes(key))fail('propiedad geométrica no compatible: '+key);
+    if(field.type!==11||!field.value)fail('geometría sin referencia válida.');const child=resource(field.value);if(child.parent!==r.id)fail('objeto sin pertenencia verificable.');let height:number|undefined;
+    if(bytes[7]===0x14&&key.startsWith('##pln_eqn:')){
+     // The equation uses local Y-up coordinates and five decimal places.
+     // Test against float32 precision, keeping the original vertex value.
+     const p=key.slice(10).trim().split(/\s+/).map(Number);
+     if(p.length!==4||!p.every(Number.isFinite)||p[0]!==0||p[1]!==1||p[2]!==0)fail('orientación del plano local no verificada.');
+     height=-p[3];
+    }
+    visit(child,depth+1,height);
+   }else if(!['options','architecture','dorigin','origin','*Filter_Label','*Texture_Siro_Flag','*WorldPlane'].includes(key))fail('propiedad geométrica no compatible: '+key);
   }
  };
  visit(geometry,0);
