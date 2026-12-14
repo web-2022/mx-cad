@@ -1,3 +1,4 @@
+import {readShells} from './msr-shells.ts';
 import {checkSurfaceBudget} from './surface-integrity.ts';
 import {readMsrSurfaces} from './msr-surfaces.ts';
 import {readMsrCurves,type MsrCurve} from './msr-resource.ts';
@@ -6,11 +7,11 @@ import {readMsrCurves,type MsrCurve} from './msr-resource.ts';
  * checked against independent binary samples. Original resources remain in projects.
  */
 export interface MsrMesh {positions:Float64Array;indices:Uint32Array;pointRecord:number;faceRecord:number;color?:string;name?:string;pointFragments?:number;faceFragments?:number}
-export interface MsrResult {meshes:MsrMesh[];curves:MsrCurve[];origin:number[];records:number;warnings:string[]}
+export interface MsrResult {markers?:Float64Array[];meshes:MsrMesh[];curves:MsrCurve[];origin:number[];records:number;warnings:string[]}
 interface RecordBlock {offset:number;type:number;data:number;end:number;allocated:boolean}
 export function readMsr(bytes:Uint8Array):MsrResult{
- const signature=[0x11,0x15,0xd0,0x0b,0xed,0,0,4];
- if(bytes.length<22||!signature.every((v,i)=>bytes[i]===v))throw Error('No es un recurso MSR del perfil binario compatible.');
+ const signature=[0x11,0x15,0xd0,0x0b,0xed,0,0];
+ if(bytes.length<22||![4,0x64].includes(bytes[7])||!signature.every((v,i)=>bytes[i]===v))throw Error('No es un recurso MSR del perfil binario compatible.');
  if(bytes.length>128*1024*1024)throw Error('El lector MSR admite hasta 128 MiB por archivo.');
  const records:RecordBlock[]=[],view=new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength);
  for(let at=0;at<bytes.length;){
@@ -30,6 +31,8 @@ export function readMsr(bytes:Uint8Array):MsrResult{
  const active=records.filter(r=>r.allocated),header=records.find(r=>r.offset===0)!,directory=(bytes[header.data+10]&15)!==0;
  const hasWord=(word:string)=>{const pattern=new TextEncoder().encode(word);return active.some(r=>{outer:for(let i=r.data;i+pattern.length<=r.end;i++){for(let j=0;j<pattern.length;j++)if(bytes[i+j]!==pattern[j])continue outer;return true;}return false;});};
  if(!directory&&!active.some(r=>r.end-r.data===4&&[0x02,0x54,0x89,0x67].every((v,i)=>bytes[r.data+i]===v)))throw Error('La arquitectura binaria de este MSR no está verificada por el lector experimental.');
+ if(directory&&bytes[7]===0x64)return readShells(bytes,records);
+ if(bytes[7]!==4)throw Error('Directorio MSR no compatible.');
  if(hasWord('polygon')||hasWord('polyline')){let parsed:ReturnType<typeof readMsrCurves>;try{parsed=readMsrCurves(bytes,records);}catch(error){throw Error('MSR de polígonos o polilíneas no compatible: '+(error instanceof Error?error.message:String(error)));}return {...parsed,meshes:[],records:records.length,warnings:['MSR experimental: curvas abiertas y polígonos con directorio de recursos verificado. No implica compatibilidad general con MinePlan/MineSight.','Unidades MSR no declaradas: las coordenadas se conservan sin escalar. Asigna las unidades en General → Unidades y medición.','Se conservan puntos, cierres y etiquetas de plano. Colores, materiales, atributos propietarios y estilos no se recuperan. El original se conserva en el proyecto.','Guardar como DXF exporta la geometría compatible y sus ediciones; no escribe MSR ni preserva sus datos propietarios.']};}
  if(!hasWord('dorigin'))throw Error('El recurso no declara el origen de precisión compatible.');
  if(!hasWord('Point_List')||!hasWord('Face_List'))throw Error('MSR válido, pero sin una declaración de malla triangular compatible. Los puntos, líneas y otros objetos aún no se leen.');
@@ -76,6 +79,10 @@ export function msrDxf(result:MsrResult){
    for(const face of faces){entity('VERTEX');pair(70,128);pair(10,0);pair(20,0);pair(30,0);face.forEach((v,i)=>pair(71+i,v));}entity('SEQEND');map=new Map();faces=[];
   };
   for(let at=0;at<mesh.indices.length;at+=3){if(map.size+3>32000||faces.length>=30000)flush();const face=[];for(let j=0;j<3;j++){const id=mesh.indices[at+j];if(!map.has(id))map.set(id,map.size+1);face.push(map.get(id)!);}faces.push(face);}flush();
+ }
+ for(const group of result.markers??[])for(let i=0;i<group.length;i+=3){
+  pair(0,'POINT');pair(5,(handle++).toString(16).toUpperCase());pair(8,'MSR_MARCADORES');
+  pair(10,group[i]);pair(20,group[i+1]);pair(30,group[i+2]);
  }
  for(const curve of result.curves){
   const layer=curve.name.replace(/[<>/\\":;?*|=\u0000-\u001f]/g,'_').slice(0,255)||'MSR_CURVAS';

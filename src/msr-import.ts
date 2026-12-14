@@ -1,5 +1,5 @@
 import type {MsrResult} from './msr';
-export interface MsrReport {dxf?:boolean;units?:number;indexed?:boolean;colors?:(string|null)[];pointFragments?:number;faceFragments?:number;records:number;meshes:number;curves:number;closedCurves:number;vertices:number;triangles:number;origin:number[];bounds:{min:number[];max:number[]};warnings:string[]}
+export interface MsrReport {markers?:number;dxf?:boolean;units?:number;indexed?:boolean;colors?:(string|null)[];pointFragments?:number;faceFragments?:number;records:number;meshes:number;curves:number;closedCurves:number;vertices:number;triangles:number;origin:number[];bounds:{min:number[];max:number[]};warnings:string[]}
 export async function importMsr(file:File,signal:AbortSignal):Promise<{file?:File;native?:MsrResult;report:MsrReport}>{
  if(file.size>128*1024*1024)throw Error('El lector MSR admite hasta 128 MiB por archivo.');
  const bytes=await file.arrayBuffer();if(signal.aborted)throw new DOMException('Cancelado','AbortError');
