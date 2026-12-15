@@ -19,7 +19,7 @@ self.onmessage=async ({data}:MessageEvent<File>)=>{
    if(header.flags.directory||!supported.test(header.name))continue;
    if(header.flags.encrypted)throw Error('Extrae primero los archivos protegidos con contraseña.');
    total+=header.unpSize;
-   if(!Number.isSafeInteger(header.unpSize)||header.unpSize<0||total>(names.size===0&&/\.dxf$/i.test(header.name)?768*1024*1024:maxBytes))throw Error('El contenido compatible excede 512 MiB descomprimidos (768 MiB para un único DXF).');
+   if(!Number.isSafeInteger(header.unpSize)||header.unpSize<0||total>(names.size===0&&/\.(dxf|dm)$/i.test(header.name)?768*1024*1024:maxBytes))throw Error('El contenido compatible excede 512 MiB descomprimidos (768 MiB para un único DXF o DM).');
    if(names.has(header.name))throw Error('El RAR contiene entradas repetidas. Extrae los archivos antes de cargarlos.');
    names.add(header.name);
   }

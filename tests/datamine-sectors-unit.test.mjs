@@ -99,3 +99,21 @@ test('overview legend generates editable intervals and validates boundaries befo
  assert.throws(()=>checkOverviewLegend(data,legend),/superpuestos/);
  assert.throws(()=>equalOverviewIntervals(legend,13));
 });
+
+for(const word of [4,8])test(`DM ${word*8} agrupa texto en seis palabras sin desplazar el siguiente atributo`,async()=>{
+ const bytes=makeDm({word,rows:1,extra:5});
+ const number=(i,v)=>word===8?bytes.writeDoubleLE(v,i*word):bytes.writeFloatLE(v,i*word);
+ for(let i=0;i<6;i++){
+  const offset=28+(7+i)*7;
+  bytes.write('LITH',offset*word);bytes.write('O   ',(offset+1)*word);
+  bytes.write('A   ',(offset+2)*word);
+  number(offset+3,8+i);number(offset+4,i+1);
+  bytes.write(['ABCD','EFGH','IJKL','MNOP','QRST','UV  '][i],(512+7+i)*word);
+ }
+ number(28+13*7+3,14);number(512+13,123);
+ const {model}=await readDmSector(new Blob([bytes]),{start:0});
+ assert.equal(model.columns.find(c=>c.name==='LITHO').data[0],'ABCDEFGHIJKLMNOPQRSTUV');
+ assert.equal(model.columns.at(-1).data[0],123);
+ number(28+8*7+4,3);
+ await assert.rejects(readDmSector(new Blob([bytes]),{start:0}),/continuación/);
+});

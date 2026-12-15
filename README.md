@@ -155,7 +155,7 @@ confirmados. Guarde `.mxproject` para continuar trabajando en otra sesión.
 
 ### Archivos RAR
 
-**Cargar archivos** admite RAR con modelos o planos compatibles. La extracción se ejecuta en el equipo mediante WebAssembly. Se admiten hasta 512 MiB por archivo comprimido y por contenido compatible extraído (768 MiB si solo se extrae un DXF). Los RAR cifrados o de varios volúmenes se deben extraer primero.
+**Cargar archivos** admite RAR con modelos o planos compatibles. La extracción se ejecuta en el equipo mediante WebAssembly. Se admiten hasta 512 MiB por archivo comprimido y por contenido compatible extraído (768 MiB si solo se extrae un DXF o DM). Los RAR cifrados o de varios volúmenes se deben extraer primero.
 
 ### Modelos DM grandes
 
