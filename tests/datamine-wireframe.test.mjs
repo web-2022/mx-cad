@@ -46,3 +46,43 @@ test('par pt.dm/tr.dm suelto o comprimido conserva índices y coordenadas',async
   assert.deepEqual(report.bounds.max,[1,1,0]);
  }
 });
+
+for(const w of [4,8])for(const endian of ['LE','BE']){
+ test(`DM ${w*8} ${endian}: varias páginas, campos reordenados y nombres mixtos`,async()=>{
+  function pages(name,fields,rows){
+   const capacity=Math.floor(508/fields.length),pages=Math.ceil(rows.length/capacity)+1;
+   const data=Buffer.alloc(512*w*pages);
+   const put=(i,n)=>data['write'+(w===8?'Double':'Float')+endian](n,i*w);
+   [w===8?456789:987654,fields.length,pages,(rows.length-1)%capacity+1].forEach((v,i)=>put(24+i,v));
+   fields.forEach((field,i)=>{
+    const start=28+i*7;
+    data.write(field.slice(0,4),start*w);
+    data.write(field.slice(4),(start+1)*w);
+    data.write('N',(start+2)*w);
+    put(start+3,i+1);put(start+4,1);
+   });
+   rows.forEach((row,i)=>row.forEach((n,j)=>put((1+Math.floor(i/capacity))*512+i%capacity*fields.length+j,n)));
+   return new File([data],name);
+  }
+  const pt=pages('Zona Norte.PT',['ZP','PID','YP','XP'],Array.from({length:260},(_,i)=>[i%5,1000-i,i*i,-i-10]));
+  const tr=pages('zona norte.tr',['PID3','COLOUR','PID2','TRIANGLE','PID1'],Array.from({length:258},(_,i)=>[998-i,29,999-i,i+1,1000-i]));
+  const [file]=await importWireframes([tr,pt]);
+  const surface=await readSurface(file,()=>{});
+  assert.equal(surface.report.triangles,258);
+  assert.deepEqual(surface.report.bounds.max,[-10,259**2,4]);
+  const [packed]=await importWireframes([new File([tr],'Zona_TR.dm'),new File([pt],'zona_pt.DM')]);
+  const indexed=await indexedSurface(packed,()=>{});
+  assert.deepEqual(indexed.report.bounds,surface.report.bounds);
+  assert.deepEqual([...indexed.result.meshes[0].indices.slice(-3)],[257,258,259]);
+ });
+}
+
+test('separa pares, conserva otros archivos y rechaza ambigüedades',async()=>{
+ const pt=name=>new File(['PID;XP;YP;ZP\n1;0;0;0\n2;1;0;0\n3;0;1;0'],name);
+ const tr=name=>new File(['PID1\tPID2\tPID3\n1\t2\t3'],name);
+ const other=new File([],'base.dwg');
+ const files=await importWireframes([tr('a.tr'),pt('b.pt'),other,tr('B.TR'),pt('A.PT')]);
+ assert.deepEqual(files.map(f=>f.name),['base.dwg','a.tr.dxf','B.TR.dxf']);
+ await assert.rejects(importWireframes([pt('a.pt'),pt('A.PT'),tr('a.tr')]),/duplicado/);
+ await assert.rejects(importWireframes([pt('a.pt'),tr('b.tr')]),/Selecciona juntos/);
+});
