@@ -79,7 +79,7 @@ export class BimViewer {
           for(const i of indices)box.expandByPoint(point.set(local[i*3],local[i*3+1],local[i*3+2]));geometry.boundingBox=box;geometry.boundingSphere=box.getBoundingSphere(new T.Sphere());
           const mesh=new T.Mesh(geometry,material);mesh.userData.mxBimId=id;this.root.add(mesh);objects.push(mesh);
         }
-        this.meshes.set(id,objects);this.items.push({id,name:prefix+(source.name??file.name),type:report.dxf?'Superficie DXF':'Superficie MSR',properties:{Vértices:String(source.positions.length/3),Triángulos:String(source.indices.length/3),'Color original':source.color??'No recuperado','Fragmentos de puntos':String(source.pointFragments??1),'Fragmentos de caras':String(source.faceFragments??1)}});
+        this.meshes.set(id,objects);this.items.push({id,name:prefix+(source.name??file.name),type:report.datamine?'Malla Datamine':report.dxf?'Superficie DXF':'Superficie MSR',properties:{Vértices:String(source.positions.length/3),Triángulos:String(source.indices.length/3),'Color original':source.color??'No recuperado','Fragmentos de puntos':String(source.pointFragments??1),'Fragmentos de caras':String(source.faceFragments??1)}});
       }
       // Batch independent segments so separate paths never share an edge.
       const addOverlay=(name:string,local:Float32Array,count:number,points=false)=>{
@@ -123,7 +123,10 @@ export class BimViewer {
     }else append(model);
     this.root.updateMatrixWorld(true);const bounds=new T.Box3().setFromObject(this.root),center=bounds.getCenter(new T.Vector3());this.root.position.sub(center);this.root.updateMatrixWorld(true);this.sourceBounds={min:[...report.bounds.min],max:[...report.bounds.max]};this.renderItems();
     const panel=this.filter.closest('aside')!,options=document.createElement('section');options.className='msr-appearance';options.innerHTML='<h3>Representación MSR</h3><label><input id="msr-wire" type="checkbox"> Alámbrico</label><label>Color del visor <input id="msr-color" type="color"></label><button id="msr-original" type="button">Restaurar color original</button><label>Opacidad <input id="msr-opacity" type="range" min="0.05" max="1" step="0.05" value="1"></label><p>La apariencia cambia solo en el visor. Guardar proyecto conserva el MSR original. Esta vista indexada admite PNG; la exportación DXF de mallas grandes aún no está disponible.</p>';
-    if(report.dxf){
+    if(report.datamine){
+      options.querySelector('h3')!.textContent='Representación Datamine';
+      options.querySelector('p')!.textContent='Malla completa con color del visor. Vista individual 3D.';
+    }else if(report.dxf){
       options.querySelector('h3')!.textContent='Representación DXF';
       options.querySelector('p')!.textContent='Solo visualización 3D. Se conserva el DXF original fuera del visor. Colores de referencia. Exportación PNG disponible.';
     }
@@ -135,7 +138,7 @@ export class BimViewer {
       }
     }
     const firstColor=model.meshes[0]?.color??'#b0b0b0',input=(id:string)=>options.querySelector<HTMLInputElement>('#'+id)!;input('msr-color').value=firstColor;input('msr-wire').onchange=()=>{this.nativeAppearance.wire=input('msr-wire').checked;this.updateNativeAppearance();};input('msr-color').onchange=()=>{this.nativeAppearance.color=input('msr-color').value;this.updateNativeAppearance();};input('msr-opacity').oninput=()=>{this.nativeAppearance.opacity=Number(input('msr-opacity').value);this.updateNativeAppearance();};options.querySelector<HTMLButtonElement>('#msr-original')!.onclick=()=>{this.nativeAppearance.color=null;input('msr-color').value=firstColor;this.updateNativeAppearance();};const warnings=document.createElement('details'),summary=document.createElement('summary');summary.textContent=report.dxf?'Compatibilidad DXF':'Compatibilidad del archivo MSR';warnings.append(summary);for(const text of report.warnings){const p=document.createElement('p');p.textContent=text;warnings.append(p);}options.append(warnings);panel.append(options);
-    return {count:this.items.length,format:report.dxf?'DXF':'MSR'};
+    return {count:this.items.length,format:report.datamine?'Datamine':report.dxf?'DXF':'MSR'};
   }
   private syncSources(){
     for(const obj of this.root.children){

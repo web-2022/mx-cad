@@ -69,11 +69,11 @@ async function mesh(pt:File,tr:File){
     return new File(chunks,tr.name+'.dxf',{type:'application/dxf'});
 }
 
-export async function importWireframes(files:File[]){
+export async function importWireframes(files:File[],hasPair=(name:string)=>true){
     const groups=new Map<string,{pt?:File,tr?:File}>();
     const output:File[]=[];
     for(const file of files){
-        const match=/^(.+)\.(pt|tr)$/i.exec(file.name);
+        const match=/^(.+)\.(pt|tr)$/i.exec(file.name)??(hasPair(file.name)?/^(.+?)(pt|tr)\.dm$/i.exec(file.name):null);
         if(!match){output.push(file);continue;}
         const key=match[1].toLowerCase(),ext=match[2].toLowerCase() as 'pt'|'tr';
         const group=groups.get(key)??{};
@@ -83,7 +83,11 @@ export async function importWireframes(files:File[]){
     }
     for(const [name,{pt,tr}] of groups){
         if(!pt||!tr)throw Error(`Selecciona juntos ${name}.pt y ${name}.tr para abrir la malla Datamine.`);
-        output.push(await mesh(pt,tr));
+        if((/\.dm$/i.test(pt.name)||pt.size+tr.size>32*1024**2)&&new Uint8Array(await pt.slice(0,256).arrayBuffer()).includes(0)){
+            const header=new DataView(new ArrayBuffer(4));
+            header.setUint32(0,pt.size,true);
+            output.push(new File([header.buffer,pt,tr],name+'.dmwf'));
+        }else output.push(await mesh(pt,tr));
     }
     return output;
 }

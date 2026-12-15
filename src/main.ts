@@ -255,6 +255,12 @@ async function openBim(file:File,companions:File[],state?:any,native?:NativeMode
       el('coordinates').textContent='MSR · COORDENADAS ORIGINALES';
       el('status').textContent= native.parts.length+' archivos · '+r.meshes+' mallas · '+r.triangles+' triángulos · '+r.curves+' curvas';
       notice('MSR en coordenadas originales. Activa u oculta cada archivo en el árbol. '+r.warnings.filter(w=>w.includes('Anotaciones de texto')).join(' '));
+    }else if(native?.report.datamine){
+      el('mode-badge').textContent='DATAMINE · 3D';
+      el('view-label').textContent='DATAMINE · MALLA COMPLETA';
+      el('coordinates').textContent='DATAMINE · COORDENADAS ORIGINALES';
+      el('status').textContent=native.report.vertices.toLocaleString()+' puntos · '+native.report.triangles.toLocaleString()+' triángulos';
+      notice('Topografía o malla Datamine completa. Activa Alámbrico para ver las aristas.');
     }else if(native?.report.dxf){
       el('mode-badge').textContent='DXF · 3D';
       el('view-label').textContent='DXF · MALLA COMPLETA';
@@ -270,11 +276,18 @@ async function open(file: File,companions:File[]=[],state?:any) {
   if (controller) return;
   if(/\.(nwd|nwc|nwf)$/i.test(file.name)){notice('NWD/NWC/NWF no se abren directamente. Convierte el modelo previamente a IFC o GLB/glTF.',true);return;}
   if(/\.(ifc|glb|gltf|dm|dmx|csv|txt|tsv)$/i.test(file.name)){await openBim(file,companions,state);return;}
-  if (!/\.(dwg|dxf|msr%?)$/i.test(file.name)) { notice('Selecciona un archivo DWG, DXF, IFC, GLB o glTF.', true); return; }
+  if (!/\.(dwg|dxf|zip|dmwf|msr%?)$/i.test(file.name)) { notice('Selecciona un archivo DWG, DXF, IFC, GLB o glTF.', true); return; }
   if (!file.size) { notice('El archivo está vacío. Selecciona otro plano.', true); return; }
   controller = new AbortController(); const signal=controller.signal; controls(); el('busy').hidden = false; el('notice').hidden = true;
   el('progress-text').textContent = 'Abriendo plano…';
   try {
+    if(/\.(zip|dmwf)$/i.test(file.name)){
+      const surface=await importSurface(file,signal,n=>el('progress-text').textContent='Leyendo Datamine… '+n+' %');
+      if(!surface)throw Error('Malla Datamine vacía.');
+      controller=undefined;
+      await openBim(file,companions,state,surface);
+      return;
+    }
     if(/\.dxf$/i.test(file.name)&&file.size>=64*1024*1024){
       const surface=await importSurface(file,signal,n=>el('progress-text').textContent='Leyendo superficie DXF… '+n+' %');
       if(surface){
@@ -331,13 +344,15 @@ async function openFiles(files:File[]){
  if(files.some(f=>/\.(nwd|nwc|nwf)$/i.test(f.name))){
   notice('NWD/NWC/NWF no se abren directamente. Convierte el modelo previamente a IFC o GLB/glTF.',true);return;
  }
- if(files.some(f=>/\.(pt|tr)$/i.test(f.name))){
+ const names=new Set(files.map(f=>f.name.toLowerCase()));
+ const hasPair=(name:string)=>names.has(name.toLowerCase().replace(/(pt|tr)\.dm$/,s=>s==='pt.dm'?'tr.dm':'pt.dm'));
+ if(files.some(f=>/\.(pt|tr)$/i.test(f.name)||/(pt|tr)\.dm$/i.test(f.name)&&hasPair(f.name))){
   const operation=new AbortController();
   controller=operation;
   el('busy').hidden=false;el('progress-text').textContent='Leyendo malla Datamine (.pt + .tr)…';controls();
   try{
    const {importWireframes}=await import('./datamine-wireframe');
-   files=await importWireframes(files);
+   files=await importWireframes(files,hasPair);
    if(operation.signal.aborted)return;
   }catch(error){
    notice(error instanceof Error?error.message:'No se pudo leer la malla Datamine.',true);

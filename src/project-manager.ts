@@ -793,7 +793,7 @@ export class ProjectManager {
                     const info = this.infos.get(e.id);
                     if (info?.items?.length) {
                         const section = document.createElement('details'), title = document.createElement('summary');
-                        title.textContent = (info.msr?.dxf?'Superficies DXF · ':info.msr?'Superficies MSR · ':'Elementos BIM · ') + info.count;
+                        title.textContent = (info.msr?.datamine?'Mallas Datamine · ':info.msr?.dxf?'Superficies DXF · ':info.msr?'Superficies MSR · ':'Elementos BIM · ') + info.count;
                         section.append(title);
                         for (const item of info.items)
                             section.append(button(item.name, () => {
@@ -846,7 +846,7 @@ export class ProjectManager {
             info.textContent = (e.file.name.split('.').pop() ?? '').toUpperCase() + ' · ' + (declaredUnit?'Unidades declaradas: '+unitDefinitions[declaredUnit].label:assignedUnit?'Unidades asignadas en el proyecto: '+unitDefinitions[assignedUnit].label:'Unidades no declaradas') + ' · ' + (model ? model.count + ' bloques' : doc ? doc.entities.length + ' entidades' : this.infos.has(e.id) ? this.infos.get(e.id).count + ' elementos' : 'Consulta individual') + ' · ' + (e.visible ? 'Visible' : 'Oculto');
             panel.append(info);
             const msr=(doc?.metadata.mxMsrSource??this.infos.get(e.id)?.msr) as import('./msr-import').MsrReport|undefined;
-            if(msr){const summary=document.createElement('p');summary.textContent=msr.dxf?`DXF · ${msr.records} caras · ${msr.triangles} triángulos · Vista individual 3D`:`MSR nativo experimental · ${msr.meshes} malla(s) · ${msr.curves??0} curva(s) (${msr.closedCurves??0} cerradas) · ${msr.markers?msr.markers+' marcadores · ':''}${msr.vertices} vértices · ${msr.triangles} caras. Color uniforme recuperado cuando está declarado y verificado; otros materiales y atributos pueden faltar. ${msr.indexed?'Vista indexada completa; DXF de esta malla grande no disponible.':'La exportación DXF es parcial.'} El original se conserva en el proyecto.`;panel.append(summary);}
+            if(msr){const summary=document.createElement('p');summary.textContent=msr.datamine?`Datamine · ${msr.vertices} puntos · ${msr.triangles} triángulos`:msr.dxf?`DXF · ${msr.records} caras · ${msr.triangles} triángulos · Vista individual 3D`:`MSR nativo experimental · ${msr.meshes} malla(s) · ${msr.curves??0} curva(s) (${msr.closedCurves??0} cerradas) · ${msr.markers?msr.markers+' marcadores · ':''}${msr.vertices} vértices · ${msr.triangles} caras. Color uniforme recuperado cuando está declarado y verificado; otros materiales y atributos pueden faltar. ${msr.indexed?'Vista indexada completa; DXF de esta malla grande no disponible.':'La exportación DXF es parcial.'} El original se conserva en el proyecto.`;panel.append(summary);}
             if (doc) {
                 const min = doc.header?.EXTMIN ?? doc.header?.$EXTMIN, max = doc.header?.EXTMAX ?? doc.header?.$EXTMAX;
                 const xyz = (p: any) => p && ['x', 'y', 'z'].every(k => Number.isFinite(p[k])) ? [p.x, p.y, p.z] : undefined;

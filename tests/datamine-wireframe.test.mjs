@@ -32,3 +32,17 @@ test('superficie abierta de texto y errores de referencia',async()=>{
  await assert.rejects(importWireframes([tr(3)]),/Selecciona juntos/);
  await assert.rejects(importWireframes([pt,tr(4)]),/PID 4 ausente/);
 });
+
+import {indexedSurface} from '../src/datamine-indexed.ts';
+import {zipSync} from 'fflate';
+test('par pt.dm/tr.dm suelto o comprimido conserva índices y coordenadas',async()=>{
+ const pt=dm('terrainpt.dm',['PID','XP','YP','ZP'],[[7,1,0,0],[1,0,0,0],[3,0,1,0]],8);
+ const tr=dm('terraintr.dm',['TRIANGLE','PID1','PID2','PID3','COLOUR'],[[1,1,3,7,29]],8);
+ const [packed]=await importWireframes([pt,tr]);
+ const zip=new File([zipSync({[pt.name]:new Uint8Array(await pt.arrayBuffer()),[tr.name]:new Uint8Array(await tr.arrayBuffer())})],'terrain.zip');
+ for(const file of [packed,zip]){
+  const {result,report}=await indexedSurface(file,()=>{});
+  assert.deepEqual([...result.meshes[0].indices],[1,2,0]);
+  assert.deepEqual(report.bounds.max,[1,1,0]);
+ }
+});
