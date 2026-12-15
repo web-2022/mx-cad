@@ -1,3 +1,4 @@
+import {dataminePair} from './datamine-overlay';
 import {msrTint} from './msr-scene';
 import {expandArchives} from './project-rar';
 import {measurementSettings,restoreMeasurementSettings,unitKey,unitDefinitions} from './measurement-units';
@@ -26,6 +27,7 @@ function projectFilename(value: string) {
 }
 
 interface Adapter {
+    jointDatamine(terrain:ProjectEntry):Promise<void>;
     jointMsr(entries:ProjectEntry[]):Promise<void>;
     locked?(busy:boolean):void;
     open(file: File, companions: File[], state: any): Promise<boolean>;
@@ -72,13 +74,15 @@ export class ProjectManager {
         return sources.length>1&&sources.every(e=>/\.msr%?$/i.test(e.file.name))&&sources.some(e=>this.infos.get(e.id)?.msr?.indexed);
     }
     private msrColor(e:ProjectEntry){
+        if(this.composite&&dataminePair(this.entries)?.terrain===e)return '#779bc2';
         if(this.composite&&this.nativeScene&&/\.msr%?$/i.test(e.file.name)){
             return msrTint(this.entries.filter(x=>/\.msr%?$/i.test(x.file.name)).indexOf(e));
         }
         return undefined;
     }
     private visibleSources() {
-        return this.entries.filter(e => e.visible && (this.docs.has(e.id) || this.models.has(e.id) || this.infos.get(e.id)?.msr?.indexed)).map(e => {
+        const paired=!!dataminePair(this.entries);
+        return this.entries.filter(e => e.visible && (paired || this.docs.has(e.id) || this.models.has(e.id) || this.infos.get(e.id)?.msr?.indexed)).map(e => {
             const d = this.docs.get(e.id);
             const unit = d?.header?.$INSUNITS ?? d?.header?.INSUNITS ?? d?.units ?? this.models.get(e.id)?.units;
             return {id:e.id, name:e.file.name, file:e.file, unit, effective:unitKey(unit) ?? measurementSettings.assignments[e.id]};
@@ -172,7 +176,7 @@ export class ProjectManager {
     private snapshot() {
         if (this.composite) {
             this.compositeState = JSON.parse(JSON.stringify(this.adapter.capture().state));
-            const id = this.compositeState?.mixed?.active, e = this.entries.find(e => e.id === id);
+            const id = dataminePair(this.entries)?.blocks.id ?? this.compositeState?.mixed?.active, e = this.entries.find(e => e.id === id);
             if (e)
                 e.state = { ...e.state, block: this.compositeState.block };
             return;
@@ -229,14 +233,28 @@ export class ProjectManager {
         const previousIDs = new Set(this.entries.map(e => e.id)), captured = this.adapter.capture().state, previousScene = this.composite ? structuredClone(this.compositeState) : captured?.worldOrigin ? structuredClone(captured) : undefined, previousActive = this.active;
         try {
             const added:ProjectEntry[]=[];
+            const incoming=[...this.entries,...models.map(file=>({file}))];
+            const pair=dataminePair(incoming);
             for (const file of models) {
                 const e: ProjectEntry = { id: crypto.randomUUID(), file, companions: files.filter(f => !modelFile(f.name)||(pairedBackup(f)&&f.name.slice(0,-1).toLowerCase()===file.name.toLowerCase())), resources: [], state: null, visible: true, opacity: 1 };
                 e.expanded=previousIDs.size===0&&models.length===1&&/\.(dwg|dxf|msr%?)$/i.test(e.file.name);this.entries.push(e);
+                if(/\.(zip|dmwf)$/i.test(file.name)){
+                    e.opacity=.55;
+                    if(pair){added.push(e);continue;}
+                }
                 if (e&&!await this.activate(e)) {
                     this.entries = this.entries.filter(x => x !== e);
                 }else added.push(e);
             }
             if(!added.length)return;
+            if(pair&&this.entries.length===1&&added[0].file===pair.terrain.file){
+                if(!await this.activate(added[0]))this.entries=[];
+                return;
+            }
+            if(dataminePair(this.entries)){
+                await this.combine(true);
+                return;
+            }
             if (this.nativeScene || !this.entries.some(e=>largeDm(e.file)||this.infos.get(e.id)?.msr?.indexed) && this.entries.filter(e => /\.(dwg|dxf|msr%?|dm|dmx|csv|txt|tsv)$/i.test(e.file.name)).length > 1) {
                 if (!await this.combine(true, undefined, previousScene)) {
                     const all = this.entries, selection = this.selected;
@@ -310,6 +328,7 @@ export class ProjectManager {
         const index = this.entries.findIndex(e => e.id === id);
         if (index < 0)
             return;
+        const wasPair=this.composite&&!!dataminePair(this.entries);
         const wasActive = this.active === id, preserve = this.composite ? this.adapter.capture().state : undefined, shared = /\.(dwg|dxf|msr%?|dm|dmx|csv|txt|tsv)$/i.test(this.entries[index].file.name);
         this.entries.splice(index, 1);
         this.docs.delete(id);
@@ -317,11 +336,12 @@ export class ProjectManager {
         this.infos.delete(id);
         if (this.selected === id)
             this.selected = this.entries[Math.min(index, this.entries.length - 1)]?.id;
-        if (wasActive || this.composite && shared) {
+        if (wasPair || wasActive || this.composite && shared) {
             this.active = undefined;
             this.composite = false;
             if (this.entries.length) {
-                if(this.entries.length===1&&/\.msr%?$/i.test(this.entries[0].file.name))await this.select(this.entries[0].id);
+                if(wasPair)await this.select(this.entries[0].id);
+                else if(this.entries.length===1&&/\.msr%?$/i.test(this.entries[0].file.name))await this.select(this.entries[0].id);
                 else if (this.entries.some(e => /\.(dwg|dxf|msr%?|dm|dmx|csv|txt|tsv)$/i.test(e.file.name)))
                     await this.combine(false, undefined, preserve);
                 else
@@ -335,7 +355,8 @@ export class ProjectManager {
     async combine(force = false, activeID?: string, preserve?: any) {
         if (this.busy && !force)
             return;
-        if (this.entries.some(e=>largeDm(e.file))) {
+        const pair=dataminePair(this.entries);
+        if (!pair&&this.entries.some(e=>largeDm(e.file))) {
             this.adapter.notice('Los archivos DM grandes se consultan individualmente por sectores.',true);
             return false;
         }
@@ -343,6 +364,15 @@ export class ProjectManager {
         this.snapshot();
         this.render();
         try {
+            if(pair){
+                if(this.active!==pair.blocks.id&&!await this.activate(pair.blocks))return false;
+                await this.adapter.jointDatamine(pair.terrain);
+                this.composite=true;
+                this.active=undefined;
+                this.selected=pair.terrain.id;
+                this.snapshot();
+                return true;
+            }
             const cad = this.entries.filter(e => /\.(dwg|dxf|msr%?)$/i.test(e.file.name)), blocks = this.entries.filter(e => /\.(dm|dmx|csv|txt|tsv)$/i.test(e.file.name));
             for (const e of [...cad, ...blocks])
                 if (!this.docs.has(e.id) && !this.models.has(e.id) && !this.infos.get(e.id)?.msr?.indexed && !await this.activate(e))
@@ -830,7 +860,8 @@ export class ProjectManager {
             document.querySelector('.shell')!.classList.remove('has-project-selection');
         const tools = document.getElementById('model-tools')!;
         const scene = this.adapter.context?.() ?? this.adapter.capture().state;
-        tools.hidden = !!selected && selected.id !== (scene?.mixed?.active ?? this.active);
+        const pair=this.composite?dataminePair(this.entries):undefined;
+        tools.hidden = !!selected && selected.id !== (pair?.blocks.id ?? scene?.mixed?.active ?? this.active);
         layerEditor.hidden=this.composite||!!this.models.get(this.active??'')||!!this.infos.get(this.active??'');
         const activeBranch=Array.from(host.querySelectorAll<HTMLElement>('[data-file]')).find(b=>b.dataset.file===this.active);
         if(activeBranch&&!layerEditor.hidden)activeBranch.append(layerEditor);
@@ -843,7 +874,7 @@ export class ProjectManager {
             panel.append(heading);
             const info = document.createElement('p');
             const declaredUnit=unitKey(doc?.header?.$INSUNITS??doc?.header?.INSUNITS??doc?.units??this.infos.get(e.id)?.msr?.units??model?.units);const assignedUnit=measurementSettings.assignments[e.id];
-            info.textContent = (e.file.name.split('.').pop() ?? '').toUpperCase() + ' · ' + (declaredUnit?'Unidades declaradas: '+unitDefinitions[declaredUnit].label:assignedUnit?'Unidades asignadas en el proyecto: '+unitDefinitions[assignedUnit].label:'Unidades no declaradas') + ' · ' + (model ? model.count + ' bloques' : doc ? doc.entities.length + ' entidades' : this.infos.has(e.id) ? this.infos.get(e.id).count + ' elementos' : 'Consulta individual') + ' · ' + (e.visible ? 'Visible' : 'Oculto');
+            info.textContent = (e.file.name.split('.').pop() ?? '').toUpperCase() + ' · ' + (declaredUnit?'Unidades declaradas: '+unitDefinitions[declaredUnit].label:assignedUnit?'Unidades asignadas en el proyecto: '+unitDefinitions[assignedUnit].label:'Unidades no declaradas') + ' · ' + (model ? model.count + ' bloques' : doc ? doc.entities.length + ' entidades' : this.infos.has(e.id) ? this.infos.get(e.id).count + ' elementos' : this.composite&&dataminePair(this.entries)?'Escena Datamine':'Consulta individual') + ' · ' + (e.visible ? 'Visible' : 'Oculto');
             panel.append(info);
             const msr=(doc?.metadata.mxMsrSource??this.infos.get(e.id)?.msr) as import('./msr-import').MsrReport|undefined;
             if(msr){const summary=document.createElement('p');summary.textContent=msr.datamine?`Datamine · ${msr.vertices} puntos · ${msr.triangles} triángulos`:msr.dxf?`DXF · ${msr.records} caras · ${msr.triangles} triángulos · Vista individual 3D`:`MSR nativo experimental · ${msr.meshes} malla(s) · ${msr.curves??0} curva(s) (${msr.closedCurves??0} cerradas) · ${msr.markers?msr.markers+' marcadores · ':''}${msr.vertices} vértices · ${msr.triangles} caras. Color uniforme recuperado cuando está declarado y verificado; otros materiales y atributos pueden faltar. ${msr.indexed?'Vista indexada completa; DXF de esta malla grande no disponible.':'La exportación DXF es parcial.'} El original se conserva en el proyecto.`;panel.append(summary);}
@@ -871,9 +902,9 @@ export class ProjectManager {
                 limits.textContent = text;
                 panel.append(limits);
             }
-            if (model && this.composite && e.id !== scene?.mixed?.active)
+            if (!pair && model && this.composite && e.id !== scene?.mixed?.active)
                 panel.append(button('Editar filtros, leyendas y cortes', () => this.changeActiveBlock(e.id)));
-            if (scene?.mixed?.settings[e.id] || this.composite && (doc||this.nativeScene&&/\.msr%?$/i.test(e.file.name))) {
+            if (scene?.mixed?.settings[e.id] || this.composite && (doc||pair?.terrain===e||this.nativeScene&&/\.msr%?$/i.test(e.file.name))) {
                 const label = document.createElement('label');
                 label.textContent = 'Opacidad visual de superficies ';
                 const opacity = document.createElement('input');

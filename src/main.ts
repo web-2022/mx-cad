@@ -545,6 +545,22 @@ window.addEventListener('pointerdown',e=>{if(viewport.contains(e.target as Node)
 el('clear').onclick=()=>void project?.newProject();
 project=new ProjectManager({
  locked:busy=>{projectBusy=busy;controls();},
+ jointDatamine:async terrain=>{
+   if(!bim||!('attachTerrain' in bim))throw Error('Abre el modelo de bloques para combinarlo con la topografía.');
+   const operation=new AbortController();
+   controller=operation;el('busy').hidden=false;controls();
+   const progress=(n:number)=>el('progress-text').textContent='Superponiendo topografía Datamine… '+n+' %';
+   progress(0);
+   try{
+     const surface=await importSurface(terrain.file,operation.signal,progress);
+     if(!surface)throw Error('Topografía vacía.');
+     bim.attachTerrain(terrain,surface);
+     el('mode-badge').textContent='DATAMINE · 3D';
+     el('tab').textContent=el('context-name').textContent='Topografía y bloques';
+     el('status').textContent=surface.report.triangles.toLocaleString()+' triángulos · Modelo de bloques';
+     notice('Topografía y bloques en coordenadas originales. Selecciona la topografía en Archivos para ajustar su opacidad.');
+   }finally{controller=undefined;el('busy').hidden=true;controls();}
+ },
  jointMsr:async entries=>{
    const operation=new AbortController();
    controller=operation;el('busy').hidden=false;controls();

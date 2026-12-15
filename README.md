@@ -216,3 +216,9 @@ individualmente: no se convierten sus geometrías silenciosamente.
 En **Abrir**, elige un ZIP que contenga un único par binario (por ejemplo, `minapt.dm` y `minatr.dm`, hasta 1500 MiB descomprimidos) o selecciona los dos archivos DM sueltos. También puedes seleccionar juntos los dos archivos con el mismo nombre base (por ejemplo, `mina.pt` y `mina.tr`) o arrástralos juntos al visor. Puedes incluir varios pares. El archivo de puntos debe contener PID, XP, YP y ZP. El de triángulos debe contener PID1, PID2 y PID3. Se admite DM clásico con firma de 32 o 64 bits y texto simple con encabezados y separadores de coma, punto y coma, tabulación o espacios. Usa punto decimal.
 
 Los ZIP y pares binarios pt.dm/tr.dm se leen en un proceso de trabajo como malla indexada en vista individual. Los pares .pt/.tr binarios de más de 32 MiB usan la misma vista. Para los demás pares, MX CAD genera en memoria un DXF de caras 3D. Se conservan las coordenadas y el orden de los vértices. Sirve para superficies abiertas y envolventes de sólidos. No comprueba el cierre, no crea sólidos volumétricos ni transfiere atributos. Conserva los originales. Las mallas grandes pueden requerir bastante memoria.
+
+### Topografía y bloques Datamine en una misma vista
+
+En un proyecto vacío carga un modelo de bloques DM (suelto o en RAR) y una topografía indexada (ZIP con un par binario o el par pt.dm/tr.dm). Puedes añadirlos juntos o en cualquier orden. La vista conjunta admite estos dos archivos de proyecto. Comprueba que ambos usen el mismo sistema de coordenadas y unidades. MX CAD los superpone sin reproyección ni cambio de escala.
+
+En Archivos activa u oculta cada capa. Selecciona la topografía para modificar su color y opacidad (55 % al inicio), o el modelo para consultar sus sectores. La vista general agrupa los bloques de modelos grandes. Haz doble clic en un grupo para consultar los registros originales. Usa **Ajustar toda la escena** para volver a encuadrar ambos archivos.
