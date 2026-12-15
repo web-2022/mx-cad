@@ -997,10 +997,6 @@ export class ProjectManager {
                 this.render();
             };
             panel.append(rename);
-            const note = document.createElement('p');
-            note.className = 'small-note';
-            note.textContent = 'El nombre mostrado y la visibilidad son ajustes del proyecto. El archivo original no se modifica. Los controles de filtros pertenecen al modelo activo indicado.';
-            panel.append(note);
         }
         document.getElementById('stat-files')!.textContent = String(this.entries.length+draftStore.files.length);
         document.getElementById('file-count')!.textContent = (this.entries.length+draftStore.files.length) + ' archivo(s) en proyecto';
