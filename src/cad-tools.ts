@@ -87,6 +87,22 @@ export class CadTools {
   }
   escape(){this.down=undefined;if(this.frame){cancelAnimationFrame(this.frame);this.frame=0;}this.pending=[];this.angleFirst=undefined;this.angleLabels=[];this.drawings=this.drawings.filter(s=>s.type!=='MEDICION');this.select();this.setMode('select');document.getElementById('cad-command')!.textContent='';}
   layerDrawings(){return this.drawings;}
+  captureMeasurements(){
+    return {distances:this.drawings.filter(s=>s.type==='MEDICION'),angles:this.angleLabels};
+  }
+  restoreMeasurements(data?:ReturnType<CadTools['captureMeasurements']>){
+    if(!data)return;
+    const point=(p:Point)=>p&&[p.x,p.y,p.z??0].every(Number.isFinite);
+    if(!Array.isArray(data.distances)||!Array.isArray(data.angles)||
+       data.distances.some(s=>s.type!=='MEDICION'||typeof s.id!=='string'||!Array.isArray(s.points)||s.points.length!==2||!s.points.every(point))||
+       data.angles.some(a=>typeof a.label!=='string'||!point(a.p)))throw Error('Medición inválida.');
+    this.angleLabels=structuredClone(data.angles);
+    for(const shape of data.distances){
+      this.drawings.push(structuredClone(shape));
+      this.serial=Math.max(this.serial,Number(shape.id.replace('session-',''))||0);
+    }
+    this.redraw();
+  }
   projectDrawings(){return this.drawings.filter(s=>s.type!=='MEDICION').map(s=>({id:s.id,type:s.type,layer:s.layer,points:s.points,nodes:s.nodes,closed:s.closed,origin:s.origin}));}
   restoreProjectDrawings(drawings:Shape[]){if(!Array.isArray(drawings)||drawings.some(s=>!['LINE','POLIGONO','POLYGON','POLYLINE','LWPOLYLINE'].includes(s.type)||!Array.isArray(s.points)||s.points.length<2||s.points.some(p=>![p.x,p.y,p.z??0].every(Number.isFinite))))throw Error('Trazos de proyecto no válidos.');this.drawings=structuredClone(drawings);this.serial=Math.max(this.serial,...drawings.map(s=>Number(s.id.replace('session-',''))||0));this.redraw();this.sync();}
   sessionDrawings(){return this.drawings.filter(s=>s.type!=='MEDICION').map(s=>({...s,points:s.points.map(p=>drawingPoint(p,this.viewer.renderer.getSourceDocument()))}));}

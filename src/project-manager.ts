@@ -1,3 +1,5 @@
+import {LocalSession} from './local-session';
+import {sessionData,type recoverData} from './project-data';
 import {dataminePair} from './datamine-overlay';
 import {msrTint} from './msr-scene';
 import {expandArchives} from './project-rar';
@@ -540,7 +542,26 @@ export class ProjectManager {
         }
         document.getElementById('project-input')!.click();
     }
-    async load(file: File, destination?: SaveDestination) {
+    private recovery=new LocalSession(()=>{
+        if(this.busy)return undefined;
+        if(!this.hasContent)return null;
+        this.snapshot();
+        const shell=document.querySelector('.shell')!;
+        const ui=JSON.parse(JSON.stringify({
+            measurements:measurementSettings,drawings:draftStore.files,activeDrawing:draftStore.activeId,
+            selected:this.selected,leftCollapsed:shell.classList.contains('left-collapsed'),
+            rightCollapsed:shell.classList.contains('right-collapsed')
+        }));
+        return {name:this.projectName,...sessionData(this.entries,this.active,this.adapter.light(),this.composite,this.composite?this.compositeState:null,ui)};
+    });
+    async startRecovery(){
+        await this.recovery.start(async(name,state)=>{
+            if(this.hasContent||this.busy)return false;
+            const ok=await this.load(new File([],name),undefined,state);
+            return ok===true;
+        });
+    }
+    async load(file: File, destination?: SaveDestination,recovered?:ReturnType<typeof recoverData>) {
         if (this.busy)
             return;
         if (!await this.confirmReplace('Abrir proyecto'))
@@ -551,7 +572,7 @@ export class ProjectManager {
         let viewChanged = false;
         const previous = { entries: this.entries, active: this.active, docs: this.docs, models: this.models, infos: this.infos, selected: this.selected, composite: this.composite, state: this.compositeState };
         try {
-            const p = await loadPackage(file,chooseOriginals,label=>this.adapter.notice('Verificando '+label));
+            const p = recovered??await loadPackage(file,chooseOriginals,label=>this.adapter.notice('Verificando '+label));
             const restoredDrafts=validateDrafts(p.ui?.drawings??[]);
             const restoredMeasurements=p.ui?.measurements??null;
             this.entries = p.entries;
@@ -560,7 +581,7 @@ export class ProjectManager {
             this.models = new Map();
             this.infos = new Map();
             this.composite = false;
-            const e = this.entries.find(e => e.id === p.active) ?? this.entries[0];
+            const e = (p.combined?dataminePair(this.entries)?.blocks:undefined)??this.entries.find(e => e.id === p.active) ?? this.entries[0];
             viewChanged = true;
             if(!e)this.adapter.clear();
             if (e&&!await this.activate(e))
@@ -580,11 +601,14 @@ export class ProjectManager {
                     await this.adapter.restore(p.combinedState, []);
             }
             restoreMeasurementSettings(restoredMeasurements);window.dispatchEvent(new Event('mx:unitschange'));draftStore.files=restoredDrafts;draftStore.activeId=restoredDrafts.find(d=>d.id===p.ui?.activeDrawing)?.id;window.dispatchEvent(new Event('mx:drafts-restored'));
-            this.saved = this.fingerprint();
+            if(p.combined&&!this.composite&&recovered)throw Error('No se pudo reunir la escena guardada.');
+            if(recovered&&this.entries.some(e=>e.id===p.ui?.selected))this.selected=p.ui.selected;
+            this.saved = recovered?'':this.fingerprint();
             this.linked=p.linked;
             this.projectName = file.name;
             this.saveDestination = destination;
             this.downloadName = undefined;
+            return true;
         }
         catch (error) {
             this.entries = previous.entries;
@@ -699,6 +723,8 @@ export class ProjectManager {
             }
             this.adapter.clear();
             this.reset();
+            restoreMeasurementSettings(null);
+            await this.recovery.clear();
             this.projectName = name;
             this.saveDestination = destination;
             this.downloadName = choice!=='temporary'&&!destination?name:undefined;
@@ -959,6 +985,7 @@ export class ProjectManager {
         alt.disabled=this.busy||!this.hasContent||(!this.linked&&!this.entries.length);
         saveButton.title = this.saveDestination ? 'Actualizar ' + this.saveDestination.name : this.downloadName ? 'Descargar una copia con el nombre ' + this.downloadName : 'Elegir dónde guardar el proyecto';
         this.adapter.locked?.(this.busy);
+        if(!this.busy)this.recovery.schedule();
     }
     visibleFileNames() { return this.entries.filter(e=>e.visible).map(e=>e.label??e.file.name); }
     entitySelection(detail?: any) { this.selected = this.entries.some(e => e.id === detail?.fileID) ? detail.fileID : undefined; this.render(false); if (detail) {

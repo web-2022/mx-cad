@@ -115,3 +115,14 @@ export async function loadPackage(file:File,choose:ChooseFiles,progress:Progress
  }
  return {...restore(p,files),linked:p.linked as boolean};
 }
+
+// Local recovery keeps large binary assets outside the JSON project state.
+export function sessionData(entries:ProjectEntry[],active:string|undefined,light:boolean,combined:boolean,combinedState:any,ui:any){
+ const files=originals(entries);
+ return {files,state:manifest(3,files,[],entries,active,light,combined,combinedState,ui)};
+}
+export function recoverData(state:any,files:File[]){
+ if(state?.format!=='mx-cad-project'||state.version!==3||!Array.isArray(state.entries)||state.entries.length>100)
+  throw Error('Sesión local no válida.');
+ return {...restore(state,files),linked:false};
+}

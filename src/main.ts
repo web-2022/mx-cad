@@ -242,7 +242,7 @@ async function openBim(file:File,companions:File[],state?:any,native?:NativeMode
   try{
     const blockFile=/\.(dm|dmx|csv|txt|tsv)$/i.test(file.name);
     if(blockFile){const {BlockViewer}=await import('./block-viewer');candidate=new BlockViewer(host);}else{const {BimViewer}=await import('./bim-viewer');candidate=new BimViewer(host,!!native);}
-    if(signal.aborted)throw new DOMException('Cancelado','AbortError');const result=native?await (candidate as BimViewer).loadNativeMsr(file,native.result,native.report,signal,native.parts):await (candidate as any).load(file,companions,signal,(message:string)=>el('progress-text').textContent=message,state?.block?.tableSpec,state?.block?.dmSector);
+    if(signal.aborted)throw new DOMException('Cancelado','AbortError');const result=native?await (candidate as BimViewer).loadNativeMsr(file,native.result,native.report,signal,native.parts):await (candidate as any).load(file,companions,signal,(message:string)=>el('progress-text').textContent=message,state?.block?.tableSpec,state?.block?.dmSector,state?.block?.overview);
     closeBim();document.querySelector('.shell')!.classList.remove('project-composite');view3D?.destroy();view3D=undefined;is3D=false;bim=candidate;bimHost=host;if('mountTools'in candidate)candidate.mountTools(el('model-tools'));viewer.clear();documentModel=undefined;originalFile=undefined;active=false;sourceStyleDirty=false;tools?.reset(true);host.style.visibility='';el('viewer-bim').hidden=false;document.querySelector('.shell')!.classList.add('bim-mode');
     el('wire-info').hidden=true;el('viewer').hidden=true;el('viewer-paper').hidden=true;el('viewer-3d').hidden=true;el('empty').hidden=true;el('paper-info').hidden=true;el('drawing-region').hidden=true;el('layout-tabs').hidden=true;
     document.querySelectorAll<HTMLElement>('.cad-overlay,.cad-command').forEach(n=>n.hidden=true);el('viewport').dataset.view3d='true';
@@ -600,7 +600,7 @@ project=new ProjectManager({
   if(bim)return{info:'describe'in bim?bim.describe():undefined,blocks:'modelData'in bim?bim.modelData():undefined,state:{kind:'model',worldOrigin:('metrics'in bim||bim.describe().msr)?bim.getWorldOrigin():null,view:bim.getState(),block:'getSession'in bim?bim.getSession():null,mixed:'getMixedSession'in bim?bim.getMixedSession():undefined}};
   if(!documentModel)return{state:null};
   const paths=entityPaths(documentModel),keys=new Map([...paths].map(([key,e])=>[e,key]));
-  return{doc:documentModel,state:{kind:'cad',worldOrigin:is3D?view3D?.getWorldOrigin():null,activeLayer,space:selectedSheet?.id??(is3D?'3d':'model'),layerOperations:layerOperations(documentModel),view:navigationAdapter().state(),appearance:is3D?view3D?.getSession():null,layers:Object.entries(documentModel.layers).map(([key,l])=>({key,visible:l.isVisible!==false,frozen:!!l.isFrozen})),sessionLayers:[...sessionLayers.values()],drawings:tools?.projectDrawings()??[],edits:[...(tools?.edits.changes??[])].filter(([e])=>keys.has(e)).map(([e,color])=>({key:keys.get(e),color}))}};
+  return{doc:documentModel,state:{kind:'cad',worldOrigin:is3D?view3D?.getWorldOrigin():null,activeLayer,space:selectedSheet?.id??(is3D?'3d':'model'),layerOperations:layerOperations(documentModel),view:navigationAdapter().state(),appearance:is3D?view3D?.getSession():null,layers:Object.entries(documentModel.layers).map(([key,l])=>({key,visible:l.isVisible!==false,frozen:!!l.isFrozen})),sessionLayers:[...sessionLayers.values()],measurements:tools?.captureMeasurements(),drawings:tools?.projectDrawings()??[],edits:[...(tools?.edits.changes??[])].filter(([e])=>keys.has(e)).map(([e,color])=>({key:keys.get(e),color}))}};
  },
  restore:async(state,resources)=>{
   if(documentModel)for(const f of resources)await loadLocalReference(documentModel,f,viewer);
@@ -618,7 +618,7 @@ project=new ProjectManager({
   for(const l of state.layers){const layer=documentModel.layers[l.key];if(layer){layer.isVisible=l.visible===true;layer.isFrozen=l.frozen===true;}}
   sessionLayers.clear();activeLayer=typeof state.activeLayer==='string'?state.activeLayer:'MX_TRAZOS';for(const layer of state.sessionLayers){if(typeof layer.name!=='string'||!/^#[0-9a-f]{6}$/i.test(layer.color))throw Error('Capa de sesión no válida.');sessionLayers.set(layer.name,layer);}
   const paths=entityPaths(documentModel);for(const e of state.edits){const entity=paths.get(e.key);if(!entity)throw Error('Entidad modificada no encontrada.');tools!.edits.set(entity,e.color);}
-  viewer.renderer.setDocument(documentModel);tools?.refresh();tools?.restoreProjectDrawings(state.drawings??[]);
+  viewer.renderer.setDocument(documentModel);tools?.refresh();tools?.restoreProjectDrawings(state.drawings??[]);tools?.restoreMeasurements(state.measurements);
   if(state.space==='3d'){selectSpace('model');setView3D(true);if(state.appearance)view3D?.restoreSession(state.appearance);}
   else if(state.space!=='model'){if(!sheetsOf(documentModel).some(s=>s.id===state.space))throw Error('Presentación de proyecto no encontrada.');selectSpace(state.space);}else{selectedSheet=undefined;setView3D(false);el('viewer-paper').hidden=true;el('viewer').hidden=false;}
   navigationAdapter().restore(state.view);renderLayers();renderSpaces();showDrawingWarnings(viewer.getLoadResult()?.warnings??[]);
@@ -741,3 +741,5 @@ el<HTMLInputElement>('component-edit').onchange=()=>{viewport.dataset.vertexEdit
 
 layerPanel=new LayerPanel({doc:()=>documentModel,layers:layersForView,active:()=>activeLayer,setActive:name=>activeLayer=name,owner:()=>currentName||'Sin CAD abierto',session:sessionLayers,drawings:()=>tools?.layerDrawings()??[],readonly:()=>!!controller||projectBusy||!!documentModel?.metadata.mxProjectComposite||!!bim,
  changed:structure=>{if(!documentModel)return;const v=viewer.renderer.getViewState();if(selectedSheet)paperView?.setSheet(documentModel,selectedSheet,false);else if(is3D&&view3D){if(structure){const state=view3D.getState(),old=view3D.getWorldOrigin();view3D.setDocument({...documentModel},false);const origin=view3D.getWorldOrigin();for(const key of ['position','target'] as const)state[key]=state[key].map((n:number,i:number)=>n+old[i]-origin[i]);rebaseOrbitPivot(state,old,origin);view3D.setState(state);}else view3D.updateVisibility();}else{viewer.renderer.setDocument(documentModel);viewer.renderer.setViewState(v);}tools?.refresh();sourceStyleDirty=true;project?.layersChanged();}});renderLayers();
+
+void project.startRecovery();

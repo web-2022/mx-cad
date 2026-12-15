@@ -17,19 +17,28 @@ const btn=(text:string,fn:()=>void)=>{const b=document.createElement('button');b
 const sel=(values:string[],chosen:string,fn:(v:string)=>void)=>{const s=document.createElement('select');values.forEach(v=>s.append(new Option(v,v)));s.value=chosen;s.onchange=()=>fn(s.value);return s;};
 const inp=(v:string,type:string,fn:(v:string)=>void)=>{const i=document.createElement('input');i.type=type;i.value=v;if(type==='number')i.step='any';i.onchange=()=>fn(i.value);return i;};
 const save=(name:string,data:string,type:string)=>{const u=URL.createObjectURL(new Blob([data],{type})),a=document.createElement('a');a.href=u;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(u),10000);};
+type OverviewSession={active:boolean;query:DmOverviewRequest;legends:[string,Legend][];history:number[]};
 export class BlockViewer{
  readonly canvas:HTMLCanvasElement;readonly orbitNavigation:OrbitNavigation;private stage=document.createElement('div');private panel=document.createElement('aside');private scene=new T.Scene();private renderer:any;private camera:any;private orbit:any;private mesh:any;private geometry=new T.BoxGeometry(1,1,1);private material:any;private outline:any;private observer:ResizeObserver;private frame=0;private worker?:Worker;private source?:Blocks;private basis:any;private localOrigin:number[]=[0,0,0];private centers=new Float64Array();private index?:BlockIndex;private rows:number[]=[];private visible=new Uint8Array();private selected?:number;private hidden=new Set<number>();private isolate?:number;private spatial:Record<string,[number,number]>={};private clips:Record<string,[number,number]>={};private filtered:number[]=[];private filter:Filter={join:'AND',children:[]};private draft:Filter=structuredClone(this.filter);private legends:Legend[]=[];private active=0;private library=document.createElement('div');private editor=document.createElement('div');private filterUI=document.createElement('div');private stats=document.createElement('pre');private props=document.createElement('div');private status=document.createElement('p');private error=document.createElement('p');private state=document.createElement('p');private legendBox=document.createElement('section');private legendContent=document.createElement('div');private pointer?:{x:number;y:number};private name='bloques';
  readonly metrics={prepareMs:0,filterMs:0,recolorMs:0,pickMs:0,drawSubmitMs:0,geometryBuilds:1};
  constructor(private host:HTMLElement){host.classList.add('block-surface');this.stage.className='block-stage';this.panel.className='block-panel';this.filterUI.className='block-filters';this.editor.className='block-legend-editor';this.library.className='block-library';this.status.className='block-counts';this.props.className='block-properties';host.append(this.stage,this.panel);this.renderer=new T.WebGLRenderer({antialias:true,preserveDrawingBuffer:true});this.canvas=this.renderer.domElement;this.canvas.setAttribute('aria-label','Modelo de bloques');this.renderer.setPixelRatio(Math.min(devicePixelRatio||1,2));this.renderer.localClippingEnabled=true;this.stage.append(this.canvas);this.scene.background=new T.Color('#111d31');this.camera=new T.OrthographicCamera(-1,1,1,-1,.01,1e9);this.camera.up.set(0,0,1);this.camera.position.set(1,-1,1);this.orbit=new OrbitControls(this.camera,this.canvas);this.orbit.mouseButtons.MIDDLE=T.MOUSE.PAN;this.orbit.addEventListener('change',()=>this.request());this.orbitNavigation=new OrbitNavigation({canvas:this.canvas,camera:this.camera,controls:this.orbit,vertical:new T.Vector3(0,0,1),pick:(x,y)=>this.orbitHit(x,y),center:()=>{const b=this.orbitBounds();return b.isEmpty()?undefined:b.getCenter(new T.Vector3());},selection:()=>this.selected===undefined?undefined:new T.Vector3(...this.model.positions.slice(this.selected*3,this.selected*3+3)).sub(new T.Vector3(...this.localOrigin)),hasSelection:()=>this.selected!==undefined,draw:()=>this.request()});this.scene.add(new T.HemisphereLight(0xffffff,0x3a465a,2));const sun=new T.DirectionalLight(0xffffff,2);sun.position.set(1,-2,3);this.scene.add(sun);this.material=new T.MeshLambertMaterial({color:0xffffff});this.outline=new T.LineSegments(new T.EdgesGeometry(this.geometry),new T.LineBasicMaterial({color:'#ffff00',depthTest:false}));this.outline.visible=false;this.outline.renderOrder=10;this.scene.add(this.outline);this.observer=new ResizeObserver(()=>this.resize());this.observer.observe(this.stage);this.canvas.onpointerdown=e=>this.pointer={x:e.clientX,y:e.clientY};this.canvas.onpointerup=e=>{if(e.button===0&&this.pointer&&Math.hypot(e.clientX-this.pointer.x,e.clientY-this.pointer.y)<4){const active=this.pick(e.clientX,e.clientY),other=this.mixedPick(e.clientX,e.clientY);if(other&&other.distance<(active?.distance??Infinity)){this.select(undefined);document.getElementById('viewport')?.dispatchEvent(new CustomEvent('mx:objectselect',{detail:other}));const p=other.point;this.props.textContent=other.name+' · Norte: '+(p.y+this.localOrigin[1])+' · Este: '+(p.x+this.localOrigin[0])+' · Elevación: '+((p.z??0)+this.localOrigin[2])+(other.attributes?'\n'+JSON.stringify(other.attributes,null,2):'');}else this.select(active?.row);}this.pointer=undefined;};this.canvas.onpointercancel=()=>this.pointer=undefined;}
- async load(file:File,_companions:File[],signal:AbortSignal,progress:(s:string)=>void,tableSpec?:any,dmSector?:DmSectorRequest){this.name=file.name.replace(/\.[^.]+$/,'');progress('Leyendo modelo de bloques local…');let model:Blocks;
+ async load(file:File,_companions:File[],signal:AbortSignal,progress:(s:string)=>void,tableSpec?:any,dmSector?:DmSectorRequest,saved?:OverviewSession){this.name=file.name.replace(/\.[^.]+$/,'');progress('Leyendo modelo de bloques local…');let model:Blocks;
  if(/\.dmx$/i.test(file.name))throw Error('DMX no soportado. Usa DM heredado o una exportación CSV delimitada. No renombres DMX a DM.');
  if(largeDm(file)){
   const request=dmSector??{start:0};
   const result=await this.readSector(file,request,signal,progress);
   if(!result.model)throw Error('El sector no contiene bloques.');
-  this.sector={file,request,total:result.total,next:result.next,history:[]};
+  this.sector={file,request,total:result.total,next:result.next,history:saved?.history??[]};
+  if(saved){
+   this.overviewQuery=saved.query;
+   for(const [name,legend] of saved.legends){
+    validateLegend(result.model,legend);
+    if(legend.field!==name||!['continuous','intervals'].includes(legend.mode))throw Error('Leyenda de vista general incompatible.');
+    this.overviewLegends.set(name,legend);
+   }
+  }
   const firstSector=request.start===0&&request.end===undefined&&!request.bounds&&!request.filter;
-  const overview=firstSector?await this.readOverview(file,{},signal,progress):undefined;
+  const overview=(saved?.active??firstSector)?await this.readOverview(file,this.overviewQuery,signal,progress):undefined;
   const model=await this.loadModel(result.model,file.name,signal,progress);
   this.mountSectorControls(overview);
   return model;
@@ -267,7 +276,7 @@ export class BlockViewer{
    op.onchange=()=>{input.hidden=['null','not-null'].includes(op.value);upper.hidden=op.value!=='between';input.placeholder=upper.hidden?'Valor':'Mínimo';};
    const condition={field,op,input,upper,enabled};rows.push(condition);
    row.append(field,op,input,upper,toggle,btn('Quitar',()=>{rows.splice(rows.indexOf(condition),1);row.remove();}));
-   conditions.append(row);refresh();
+   conditions.append(row);refresh();return {...condition,refresh};
   };
   const overviewLegend=document.createElement('div');overviewLegend.className='dm-overview-legend';
   const legendEditor=document.createElement('details'),legendSummary=document.createElement('summary'),legendFields=document.createElement('div');
@@ -404,7 +413,7 @@ export class BlockViewer{
     this.overviewQuery=request;
     this.showOverview(data,overviewLegend);editLegend();status.textContent=describeOverview();
    }catch(error){status.textContent=operation.signal.aborted?'Lectura cancelada. '+(this.overviewActive?describeOverview():describe()):String(error);}
-   finally{this.sectorOperation=undefined;controls.disabled=false;analysis.disabled=false;sectorButton.disabled=false;cancel.hidden=true;attribute.value=this.overviewQuery.field??'';setMode();}
+   finally{window.dispatchEvent(new Event('mx:session-change'));this.sectorOperation=undefined;controls.disabled=false;analysis.disabled=false;sectorButton.disabled=false;cancel.hidden=true;attribute.value=this.overviewQuery.field??'';setMode();}
   };
   this.canvas.addEventListener('dblclick',event=>{
    if(!this.overviewActive||this.sectorOperation)return;
@@ -434,9 +443,25 @@ export class BlockViewer{
     Object.assign(sector,{request,history,next:result.next});jump.value=String(request.start+1);
     status.textContent=describe();
    }catch(error){status.textContent=operation.signal.aborted?'Lectura cancelada. '+(this.overviewActive?describeOverview():describe()):String(error);}
-   finally{this.sectorOperation=undefined;controls.disabled=false;analysis.disabled=false;sectorButton.disabled=false;cancel.hidden=true;setMode();update();}
+   finally{window.dispatchEvent(new Event('mx:session-change'));this.sectorOperation=undefined;controls.disabled=false;analysis.disabled=false;sectorButton.disabled=false;cancel.hidden=true;setMode();update();}
   };
-  if(initialOverview)this.showOverview(initialOverview,overviewLegend);
+  attribute.value=this.overviewQuery.field??'';
+  const filter=this.overviewQuery.filter;
+  if(filter){
+   join.value=filter.join;
+   for(const criterion of filter.children){
+    const pair='children' in criterion?criterion.children:undefined;
+    const first=pair?.[0]??criterion,second=pair?.[1];
+    if('children' in first||second&&'children' in second)continue;
+    const row=addCondition();
+    row.field.value=first.field;row.refresh();
+    row.op.value=second?'between':first.op;
+    row.op.dispatchEvent(new Event('change'));
+    row.input.value=String(first.value??'');
+    row.upper.value=String(second?.value??'');
+   }
+  }
+  if(initialOverview){this.showOverview(initialOverview,overviewLegend);editLegend();}
   status.textContent=initialOverview?describeOverview():describe();setMode();update();
  }
 
@@ -619,8 +644,12 @@ export class BlockViewer{
  restoreMixed(s:MixedState){if(!this.mixed||s.active!==this.mixedActive||!Array.isArray(s.origin)||s.origin.length!==3||s.origin.some((n,i)=>!Number.isFinite(n)||Math.abs(n-this.localOrigin[i])>1e-6))throw Error('La escena guardada no corresponde al origen o modelo activo.');this.mixed.restore(s.settings);}
  mixedMetrics(){return this.mixed?{...this.mixed.metrics,activeBlocks:this.mesh.visible?this.mesh.count:0,origin:[...this.localOrigin],files:Object.keys(this.mixed.settings()).length,drawCalls:this.renderer.info.render.calls}:undefined;}
  private mixedPick(x:number,y:number){if(!this.mixed)return;const r=this.canvas.getBoundingClientRect();if(x<r.left||x>r.right||y<r.top||y>r.bottom)return;this.camera.updateMatrixWorld();const ray=new T.Raycaster();ray.setFromCamera(new T.Vector2((x-r.left)/r.width*2-1,1-(y-r.top)/r.height*2),this.camera);return this.mixed.pick(ray.ray.origin,ray.ray.direction);}
- getSession(){return{...(this.sector?{dmSector:this.sector.request}:{}),wire:!!this.material.wireframe,legendCollapsed:this.legendContent.hidden,legendPosition:{left:this.legendBox.style.left,top:this.legendBox.style.top,width:this.legendBox.style.width,height:this.legendBox.style.height},config:config(this.legends,this.filter,this.model),active:this.active,spatial:this.spatial,clips:this.clips,hidden:[...this.hidden],isolate:this.isolate??null,tableSpec:this.model.tableSpec??null};}
- restoreSession(s:any){this.material.wireframe=s.wire===true;this.material.needsUpdate=true;const representation=this.panel.querySelector('select[aria-label="Representación"]') as HTMLSelectElement;if(representation)representation.value=this.material.wireframe?'Wireframe':'Sólido';this.legendContent.hidden=s.legendCollapsed===true;
+ getSession(){return{...(this.sector?{dmSector:this.sector.request,overview:{active:this.overviewActive,query:this.overviewQuery,legends:[...this.overviewLegends],history:this.sector.history}}:{}),legendClosed:this.legendClosed,overviewKey:this.overviewKeyRequested,wire:!!this.material.wireframe,legendCollapsed:this.legendContent.hidden,legendPosition:{left:this.legendBox.style.left,top:this.legendBox.style.top,width:this.legendBox.style.width,height:this.legendBox.style.height},config:config(this.legends,this.filter,this.model),active:this.active,spatial:this.spatial,clips:this.clips,hidden:[...this.hidden],isolate:this.isolate??null,tableSpec:this.model.tableSpec??null};}
+ restoreSession(s:any){
+ this.legendClosed=s.legendClosed===true;
+ this.overviewKeyRequested=s.overviewKey===true;
+ this.legendBox.hidden=this.legendClosed||(this.overviewActive&&!this.overviewKeyRequested);
+ this.material.wireframe=s.wire===true;this.material.needsUpdate=true;const representation=this.panel.querySelector('select[aria-label="Representación"]') as HTMLSelectElement;if(representation)representation.value=this.material.wireframe?'Wireframe':'Sólido';this.legendContent.hidden=s.legendCollapsed===true;
  for(const key of ['width','height'] as const){
   const size=s.legendPosition?.[key];
   if(typeof size==='string'&&/^\d+(?:\.\d+)?px$/.test(size))this.legendBox.style[key]=size;

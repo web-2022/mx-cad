@@ -230,3 +230,11 @@ Con un modelo abierto, usa **Modelo de bloques** en la barra superior para edita
 **Estadísticas por campo** abre una tabla con una fila por cada campo del modelo y calcula todos los resultados en una sola lectura de los registros originales. Desplázate para recorrer la tabla y abre los apartados bajo ella para consultar las frecuencias de los campos categóricos. En la vista general puedes analizar el modelo completo o los bloques que cumplen los filtros de atributos aplicados. En un sector puedes consultar el sector cargado, ese sector con filtros o el archivo completo. Los cortes visuales y la ocultación manual no cambian el cálculo. Las estadísticas numéricas excluyen valores ausentes y muestran media simple y desviación poblacional sin ponderar por volumen. Para categorías se muestran las 30 frecuencias principales y su porcentaje de valores válidos. Si hay más de 50 000 categorías, aplica filtros para reducirlas.
 
 Pasa el puntero sobre **Modelo de bloques** para desplegar sus opciones. En **Estadísticas por campo**, arrastra un borde lateral para cambiar el ancho, el superior o inferior para cambiar la altura o una esquina para ajustar ambas dimensiones. La ventana se mantiene centrada. **Paneles** y **Exportar PNG** se encuentran en **General**. En pantallas pequeñas abre **Más → General**.
+
+### Recuperación automática local
+
+MX CAD guarda la última sesión en el navegador. Tras abrir archivos, espera a que el menú **Proyecto** indique **Sesión guardada localmente** antes de recargar o cerrar la pestaña. Al volver a la misma dirección con el mismo perfil del navegador, se restauran los archivos, la vista, los dibujos y los ajustes del modelo de bloques. Los archivos grandes pueden tardar en abrirse.
+
+**Nuevo proyecto** borra la sesión local al confirmar. Los archivos originales se mantienen intactos. Si abres varias pestañas, una pestaña desactualizada deja de guardar para proteger la copia más reciente.
+
+El espacio disponible depende del navegador. Borrar los datos del sitio o cerrar una sesión privada puede eliminar la copia local. Usa **Guardar proyecto** para conservar un respaldo independiente o trasladarlo a otro equipo.

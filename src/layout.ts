@@ -4,7 +4,7 @@ export const layout = `
 <main class="shell light-view">
   <header class="topbar">
     <div class="brand"><div class="brand-logo-wrap"><img src="${new URL('assets/mx-logo.png', document.baseURI).href}" alt="Mining Expert" class="brand-logo-img"></div><div><h1>MX CAD</h1><p>Mine Design &amp; Planning Platform</p><small>MINE PLANNING</small></div>
-      <div id="project-menu"><button type="button" id="project-trigger" aria-expanded="false" aria-controls="project-actions">Proyecto ▾</button><div id="project-actions" hidden><button id="clear">Nuevo proyecto</button><button id="open-project-top">Abrir proyecto…</button><button id="save-project-top" aria-keyshortcuts="Control+s Meta+s">Guardar proyecto…</button><button id="save-alternate" title="Guarda referencias y ajustes. Al abrir se piden los originales.">Guardar como vinculado…</button><button id="open" title="Añadir planos, modelos o archivos al proyecto actual">Cargar archivos…</button></div></div>
+      <div id="project-menu"><button type="button" id="project-trigger" aria-expanded="false" aria-controls="project-actions">Proyecto ▾</button><div id="project-actions" hidden><small id="local-session">Abriendo almacenamiento local…</small><button id="clear">Nuevo proyecto</button><button id="open-project-top">Abrir proyecto…</button><button id="save-project-top" aria-keyshortcuts="Control+s Meta+s">Guardar proyecto…</button><button id="save-alternate" title="Guarda referencias y ajustes. Al abrir se piden los originales.">Guardar como vinculado…</button><button id="open" title="Añadir planos, modelos o archivos al proyecto actual">Cargar archivos…</button></div></div>
     </div>
     <div class="header-tools">
       <details id="block-menu" class="draw-menu"><summary>Modelo de bloques ▾</summary>
