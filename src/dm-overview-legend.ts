@@ -9,18 +9,24 @@ export function overviewLegendModel(data:DmOverview):Blocks{
 
 export function overviewDefaultLegend(data:DmOverview){
  const legend=defaultLegend(overviewLegendModel(data));
+ if(data.range){legend.min=data.range.min;legend.max=data.range.max;}
  legend.low='#2468ab';legend.high='#d5322b';legend.nullColor='#555d71';
  return legend;
 }
 
 export function equalOverviewIntervals(legend:Legend,count:number){
- if(!Number.isInteger(count)||count<2||count>12||!Number.isFinite(legend.min)||!Number.isFinite(legend.max)||legend.min>=legend.max)
-  throw Error('Introduce mínimo y máximo válidos y entre 2 y 12 intervalos.');
+ if(!Number.isInteger(count)||count<2||count>64||!Number.isFinite(legend.min)||!Number.isFinite(legend.max)||legend.min>=legend.max)
+  throw Error('Introduce mínimo y máximo válidos y entre 2 y 64 intervalos.');
  const colors=['#313695','#4575b4','#74add1','#abd9e9','#e0f3f8','#ffffbf','#fee090','#fdae61','#f46d43','#d73027','#a50026'];
+ const swatch=(i:number)=>{
+  const pos=i*(colors.length-1)/(count-1),lo=Math.floor(pos),t=pos-lo;
+  const a=colors[lo],b=colors[lo+1]??a;
+  return '#'+[1,3,5].map(k=>Math.round(parseInt(a.slice(k,k+2),16)*(1-t)+parseInt(b.slice(k,k+2),16)*t).toString(16).padStart(2,'0')).join('');
+ };
  const edge=(i:number)=>legend.min*(1-i/count)+legend.max*(i/count);
  const entries=Array.from({length:count},(_,i)=>({
   min:edge(i),max:edge(i+1),inclusive:i===count-1,label:'',
-  color:colors[Math.round(i*(colors.length-1)/(count-1))]
+  color:swatch(i)
  }));
  if(entries.some(e=>e.min>=e.max))throw Error('La precisión del rango es insuficiente para ese número de intervalos.');
  return entries;

@@ -68,6 +68,7 @@ test('overview filters source blocks before summarizing and drill-down keeps the
  const filter={join:'AND',children:[{field:'AU',op:'>=',value:10000},{field:'ZONE',op:'=',value:'2'}]};
  const overview=await readDmOverview(file,()=>{},{field:'AU',filter});
  assert.equal(overview.matched,9001);
+ assert.deepEqual(overview.range,{min:10000,max:28000});
  assert.equal(overview.total,28001);
  assert.equal(overview.cells.reduce((n,c)=>n+c.count,0),overview.matched);
  const cell=overview.cells[0];
@@ -97,7 +98,7 @@ test('overview legend generates editable intervals and validates boundaries befo
  assert.equal(color(4),legend.nullColor);
  legend.entries[0].inclusive=true;
  assert.throws(()=>checkOverviewLegend(data,legend),/superpuestos/);
- assert.throws(()=>equalOverviewIntervals(legend,13));
+ assert.throws(()=>equalOverviewIntervals(legend,65));
 });
 
 for(const word of [4,8])test(`DM ${word*8} agrupa texto en seis palabras sin desplazar el siguiente atributo`,async()=>{
@@ -116,4 +117,21 @@ for(const word of [4,8])test(`DM ${word*8} agrupa texto en seis palabras sin des
  assert.equal(model.columns.at(-1).data[0],123);
  number(28+8*7+4,3);
  await assert.rejects(readDmSector(new Blob([bytes]),{start:0}),/continuación/);
+});
+
+test('límites originales antes de agrupar y generar intervalos para la leyenda',async()=>{
+ const {readDmOverview}=await import('../src/datamine-sectors.ts');
+ const {overviewDefaultLegend,equalOverviewIntervals}=await import('../src/dm-overview-legend.ts');
+ const file=new Blob([makeDm({rows:30000})]);
+ const data=await readDmOverview(file,()=>{},{field:'AU'});
+ assert.deepEqual(data.range,{min:1,max:30000});
+ assert.ok(Math.min(...data.cells.map(c=>c.mean))>1);
+ const legend=overviewDefaultLegend(data);
+ assert.equal(legend.min,1);assert.equal(legend.max,30000);
+ const intervals=equalOverviewIntervals(legend,64);
+ assert.equal(new Set(intervals.map(e=>e.color)).size,64);
+ assert.equal(intervals.at(-1).max,30000);
+ assert.equal(intervals.at(-1).inclusive,true);
+ const empty=await readDmOverview(file,()=>{},{field:'AU',filter:{join:'AND',children:[{field:'AU',op:'>',value:30000}]}});
+ assert.equal(empty.range,undefined);
 });

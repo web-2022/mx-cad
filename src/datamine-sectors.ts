@@ -73,7 +73,7 @@ export async function readDmSector(file:Blob,request:DmSectorRequest,progress:(s
 }
 
 export type DmOverviewCell={center:DmBounds;box:DmBounds;count:number;first:number;end:number;valid?:number;mean?:number;category?:string;mixed?:boolean};
-export type DmOverview={cells:DmOverviewCell[];total:number;resolution:number;matched:number;field?:string;units?:string;numeric?:boolean};
+export type DmOverview={range?:{min:number;max:number};cells:DmOverviewCell[];total:number;resolution:number;matched:number;field?:string;units?:string;numeric?:boolean};
 export type DmOverviewRequest={field?:string;filter?:Filter};
 
 export async function readDmOverview(file:Blob,progress:(scanned:number,total:number)=>void=()=>{},options:DmOverviewRequest={}):Promise<DmOverview>{
@@ -82,6 +82,7 @@ export async function readDmOverview(file:Blob,progress:(scanned:number,total:nu
  const limit=12000,anchor:number[]=[];
  const attributes=filterFields(options.filter);
  if(options.field)attributes.add(options.field);
+ let min=Infinity,max=-Infinity;
  let matched=0,numeric:boolean|undefined,units:string|undefined;
  let resolution=1,cells=new Map<string,DmOverviewCell>();
  const key=(x:number,y:number,z:number)=>`${x},${y},${z}`;
@@ -122,7 +123,12 @@ export async function readDmOverview(file:Blob,progress:(scanned:number,total:nu
    let cell=cells.get(id);const row=first*perPage+i/3;
    if(cell){cell.count++;cell.end=row+1;extend(cell.center,center);extend(cell.box,box);}
    else {cell={center,box,count:1,first:row,end:row+1};cells.set(id,cell);}
-   if(attribute)addValue(cell,value(attribute,i/3));
+   if(attribute){
+    const v=value(attribute,i/3);
+    // Collect extrema before aggregation, on the same rows as the applied filter.
+    if(typeof v==='number'){min=Math.min(min,v);max=Math.max(max,v);}
+    addValue(cell,v);
+   }
    while(cells.size>limit){
     resolution*=2;
     const merged=new Map<string,DmOverviewCell>();
@@ -137,5 +143,5 @@ export async function readDmOverview(file:Blob,progress:(scanned:number,total:nu
   }
   progress(Math.min(last*perPage,count),count);
  }
- return {cells:[...cells.values()],total:count,resolution,matched,field:options.field,numeric,units};
+ return {cells:[...cells.values()],total:count,resolution,matched,field:options.field,numeric,units,range:min<=max?{min,max}:undefined};
 }

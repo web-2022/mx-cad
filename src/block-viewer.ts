@@ -45,7 +45,7 @@ export class BlockViewer{
   model.columns.forEach(c=>c.numeric=numeric.get(c.name)??c.numeric);
   this.scene.remove(this.mesh);this.mesh.dispose();this.rows=[];this.hidden.clear();this.isolate=undefined;this.select();
  }
- this.source=model;if(first)this.legends=[defaultLegend(model)];this.localOrigin=[...origin];this.terrain?.align(this.localOrigin);this.basis=new T.Matrix4().set(model.basis[0],model.basis[3],model.basis[6],0,model.basis[1],model.basis[4],model.basis[7],0,model.basis[2],model.basis[5],model.basis[8],0,0,0,0,1);this.mesh=new T.InstancedMesh(this.geometry,this.material,model.count);this.mesh.frustumCulled=false;this.mesh.visible=fileVisible;this.mesh.count=0;this.scene.add(this.mesh);this.centers=new Float64Array(model.count*3);const boxes:Box[]=[];for(let i=0;i<model.count;i++){const c=inverse([0,1,2].map(a=>model.positions[i*3+a]-this.localOrigin[a]),model.basis);this.centers.set(c,i*3);boxes.push({row:i,min:c.map((v,a)=>v-model.sizes[i*3+a]/2),max:c.map((v,a)=>v+model.sizes[i*3+a]/2)});}this.index=new BlockIndex(boxes);this.visible=new Uint8Array(model.count);if(first)this.makeUI();else{this.updateClips();this.renderFilters();}this.apply();this.metrics.prepareMs=performance.now()-start;this.resize();this.fit(undefined,this.terrain?[...this.rows]:this.rows);return{format:model.format,count:model.count};}
+ this.source=model;if(first)this.legends=[defaultLegend(model)];this.localOrigin=[...origin];this.terrain?.align(this.localOrigin);this.basis=new T.Matrix4().set(model.basis[0],model.basis[3],model.basis[6],0,model.basis[1],model.basis[4],model.basis[7],0,model.basis[2],model.basis[5],model.basis[8],0,0,0,0,1);this.mesh=new T.InstancedMesh(this.geometry,this.material,model.count);this.mesh.frustumCulled=false;this.mesh.visible=fileVisible;this.mesh.count=0;this.scene.add(this.mesh);this.centers=new Float64Array(model.count*3);const boxes:Box[]=[];for(let i=0;i<model.count;i++){const c=inverse([0,1,2].map(a=>model.positions[i*3+a]-this.localOrigin[a]),model.basis);this.centers.set(c,i*3);boxes.push({row:i,min:c.map((v,a)=>v-model.sizes[i*3+a]/2),max:c.map((v,a)=>v+model.sizes[i*3+a]/2)});}this.index=new BlockIndex(boxes);this.visible=new Uint8Array(model.count);if(first)this.makeUI();else{this.updateClips();this.renderFilters();this.renderEditor();}this.apply();this.metrics.prepareMs=performance.now()-start;this.resize();this.fit(undefined,this.terrain?[...this.rows]:this.rows);return{format:model.format,count:model.count};}
  modelData(){return this.sector?undefined:this.model;}
  private sector?:{file:File;request:DmSectorRequest;total:number;next:number|null;history:number[]};
  private sectorOperation?:AbortController;
@@ -124,7 +124,7 @@ export class BlockViewer{
   const style=custom??(data.field&&data.numeric?overviewDefaultLegend(data):undefined);
   const pick=style&&model?colorizer(model,style):undefined;
   const observed=data.cells.flatMap(c=>c.mean===undefined?[]:[c.mean]);
-  const observedMin=Math.min(...observed),observedMax=Math.max(...observed);
+  const observedMin=data.range?.min??Math.min(...observed),observedMax=data.range?.max??Math.max(...observed);
   const categories=[...new Set(data.cells.flatMap(c=>!c.mixed&&c.category!==undefined?[c.category]:[]))].sort();
   const palette=new Map(categories.slice(0,16).map((name,i)=>[name,'#'+new T.Color().setHSL((i*.61803398875)%1,.64,.58).getHexString()]));
   const mixed='#a4aabd',missing=style?.nullColor??'#555d71',other='#cf9b59';
@@ -137,11 +137,19 @@ export class BlockViewer{
   };
   if(data.field){
    const heading=document.createElement('strong');heading.textContent=data.field+(data.units?' · '+data.units:'');legend.append(heading);
-   if(style?.mode==='continuous'&&(custom||observed.length)){
+   if(data.numeric){
+    const range=document.createElement('p');
+    range.textContent=data.range?`Bloques tras filtros · Mínimo: ${data.range.min} · Máximo: ${data.range.max}`:'Sin valores numéricos válidos';
+    legend.append(range);
+   }
+   if(!custom&&style&&observedMin===observedMax){
+    row('Valor único · '+observedMin,'#'+new T.Color(style.low).lerp(new T.Color(style.high),.5).getHexString());
+   }else if(style?.mode==='continuous'&&(custom||observed.length)){
     const ramp=document.createElement('div');ramp.className='overview-ramp';ramp.style.background=`linear-gradient(90deg,${style.low},${style.high})`;
-    const labels=document.createElement('div');labels.textContent=`Promedio por grupo · ${fmt(custom?style.min:observedMin)} a ${fmt(custom?style.max:observedMax)}`;legend.append(ramp,labels);
+    const labels=document.createElement('div');labels.textContent=`Escala del promedio por grupo · ${fmt(custom?style.min:observedMin)} a ${fmt(custom?style.max:observedMax)}`;legend.append(ramp,labels);
     row('Fuera de rango',style.outside);
    }else if(style?.mode==='intervals'){
+    legend.append('Promedio por grupo');
     for(const entry of style.entries)row(`${entry.label?entry.label+' · ':''}[${fmt(entry.min!)}, ${fmt(entry.max!)}${entry.inclusive?']':')'}`,entry.color);
     row('Fuera de intervalo',style.outside);
    }else if(!data.numeric){
@@ -251,9 +259,9 @@ export class BlockViewer{
   legendSummary.textContent='Editar escala y rangos';legendEditor.open=true;legendEditor.append(legendSummary,legendFields);legendEditor.hidden=true;
   const editLegend=()=>{
    const data=this.overview?.data;
-   legendEditor.hidden=!data?.numeric;
+   legendEditor.hidden=!data?.numeric||!data.range;
    legendFields.replaceChildren();
-   if(!data?.numeric)return;
+   if(!data?.numeric||!data.range)return;
    let draft=structuredClone(this.overviewLegends.get(data.field!)??overviewDefaultLegend(data));
    const error=document.createElement('p');error.setAttribute('role','alert');
    const fields=document.createElement('div');
@@ -273,6 +281,8 @@ export class BlockViewer{
      redraw();
     });
     field(fields,'Escala',mode);
+    if(data.range?.min===data.range?.max)fields.append('Valor constante. Amplía los límites para generar intervalos.');
+
     field(fields,draft.mode==='intervals'?'Mínimo para generar':'Mínimo',number(draft.min,v=>draft.min=v));
     field(fields,draft.mode==='intervals'?'Máximo para generar':'Máximo',number(draft.max,v=>draft.max=v));
     field(fields,'Color sin valor',inp(draft.nullColor,'color',v=>draft.nullColor=v));
@@ -282,8 +292,8 @@ export class BlockViewer{
      field(fields,'Color máximo',inp(draft.high,'color',v=>draft.high=v));
      return;
     }
-    let count=5;
-    const segments=number(count,v=>count=v);segments.min='2';segments.max='12';segments.step='1';
+    let count=draft.entries.length||5;
+    const segments=number(count,v=>count=v);segments.min='2';segments.max='64';segments.step='1';
     field(fields,'Cantidad de intervalos',segments);
     fields.append(btn('Generar intervalos iguales',()=>{
      try{draft.entries=equalOverviewIntervals(draft,count);redraw();error.textContent='';}
@@ -430,8 +440,48 @@ export class BlockViewer{
  this.legendBox.className='block-legend';const header=document.createElement('header'),heading=document.createElement('strong');heading.textContent='Leyenda';header.append(heading,btn('− / ＋',()=>this.legendContent.hidden=!this.legendContent.hidden));this.legendBox.append(header,this.legendContent);this.stage.append(this.legendBox);let drag:{x:number;y:number;left:number;top:number}|undefined;header.onpointerdown=e=>{if((e.target as HTMLElement).closest('button'))return;const r=this.legendBox.getBoundingClientRect(),s=this.stage.getBoundingClientRect();drag={x:e.clientX,y:e.clientY,left:r.left-s.left,top:r.top-s.top};header.setPointerCapture(e.pointerId);};header.onpointermove=e=>{if(!drag)return;this.legendBox.style.left=Math.max(0,Math.min(this.stage.clientWidth-60,drag.left+e.clientX-drag.x))+'px';this.legendBox.style.top=Math.max(0,Math.min(this.stage.clientHeight-30,drag.top+e.clientY-drag.y))+'px';this.legendBox.style.bottom='auto';};header.onpointerup=header.onpointercancel=()=>drag=undefined;this.renderFilters();this.renderLibrary();this.renderEditor();}
  private renderFilters(){this.filterUI.replaceChildren();const build=(f:Filter|Condition,parent?:Filter,index=0):HTMLElement=>{const box=document.createElement('fieldset'),enabled=inp('','checkbox',()=>{}),label=document.createElement('label');enabled.checked=f.enabled!==false;enabled.onchange=()=>f.enabled=enabled.checked;label.textContent='Activo ';label.append(enabled);box.append(label);if(parent)box.append(btn('Eliminar',()=>{parent.children.splice(index,1);this.renderFilters();}));if('children'in f){box.append(sel(['AND','OR'],f.join,v=>f.join=v as 'AND'|'OR'),btn('＋ Condición',()=>{const c=this.model.columns[0];f.children.push({field:c.name,op:'=',value:c.numeric?0:''});this.renderFilters();}),btn('＋ Grupo',()=>{f.children.push({join:'AND',children:[]});this.renderFilters();}));f.children.forEach((c,i)=>box.append(build(c,f,i)));}else{const c=column(this.model,f.field);box.append(sel(this.model.columns.map(c=>c.name),f.field,v=>{f.field=v;f.op='=';f.value=column(this.model,v).numeric?0:'';this.renderFilters();}),sel(c.numeric?['=','!=','>','>=','<','<=','in','null','not-null']:['=','!=','in','null','not-null'],f.op,v=>{f.op=v;if(v==='in')f.value=[];else f.value=c.numeric?0:'';this.renderFilters();}));if(f.op==='in'){const values=new Set<string>();for(let i=0;i<this.model.count;i++){const v=value(c,i);if(v!==null)values.add(String(v));}if(values.size>10000){const text=document.createElement('textarea');text.placeholder='Lista JSON de categorías, por ejemplo ["1","2"]';text.value=JSON.stringify(f.value);text.onchange=()=>{try{f.value=JSON.parse(text.value);}catch(e){this.fail(e);}};box.append(text);}else{const multi=document.createElement('select');multi.multiple=true;multi.size=5;for(const v of values){const o=new Option(v,v);o.selected=Array.isArray(f.value)&&f.value.includes(v);multi.append(o);}multi.onchange=()=>f.value=Array.from(multi.selectedOptions).map(o=>o.value);box.append(multi);}}else if(!['null','not-null'].includes(f.op))box.append(inp(String(f.value??''),c.numeric?'number':'text',v=>f.value=c.numeric?(v.trim()?Number(v):NaN):v));}return box;};this.filterUI.append(build(this.draft),btn('Aplicar filtros',()=>{try{validateFilter(this.model,this.draft);this.filter=structuredClone(this.draft);this.error.textContent='';this.apply();}catch(e){this.fail(e);}}),btn('Restablecer filtros',()=>{this.filter={join:'AND',children:[]};this.draft=structuredClone(this.filter);this.renderFilters();this.apply();}));}
  private renderLibrary(){this.library.replaceChildren();const list=document.createElement('select');list.setAttribute('aria-label','Leyenda activa');this.legends.forEach((l,i)=>list.append(new Option(l.name,String(i))));list.value=String(this.active);list.onchange=()=>{this.active=Number(list.value);this.renderEditor();this.recolor();};this.library.append(list,btn('Nueva',()=>{this.legends.push(defaultLegend(this.model));this.active=this.legends.length-1;this.renderLibrary();this.renderEditor();this.recolor();}),btn('Duplicar',()=>{const l=structuredClone(this.legends[this.active]);l.name+=' · copia';this.legends.push(l);this.active=this.legends.length-1;this.renderLibrary();this.renderEditor();}),btn('Eliminar',()=>{this.legends.splice(this.active,1);if(!this.legends.length)this.legends.push(defaultLegend(this.model));this.active=0;this.renderLibrary();this.renderEditor();this.recolor();}));const note=document.createElement('p');note.textContent='Límites fijos al filtrar. Guarda JSON para reutilizar las leyendas.';this.library.append(note);}
- private renderEditor(){const l=structuredClone(this.legends[this.active]);this.editor.replaceChildren();const field=(name:string,control:HTMLElement)=>{const label=document.createElement('label');label.textContent=name+' ';control.setAttribute('aria-label',name);label.append(control);this.editor.append(label);};field('Nombre',inp(l.name,'text',v=>l.name=v));field('Atributo',sel(this.model.columns.map(c=>c.name),l.field,v=>{this.legends[this.active]=defaultLegend(this.model,v);this.renderLibrary();this.renderEditor();this.recolor();}));field('Modo',sel(['uniform','continuous','intervals','categories'],l.mode,v=>{l.mode=v as Legend['mode'];if(v==='intervals'&&!l.entries.some(e=>e.min!==undefined))l.entries=[{label:'Intervalo',min:l.min,max:l.max,inclusive:true,color:l.color}];if(v==='categories'&&!l.entries.some(e=>e.value!==undefined)){const c=column(this.model,l.field),values=new Set<string>();for(let i=0;i<this.model.count;i++){const v=value(c,i);if(v!==null)values.add(String(v));if(values.size>10000){this.fail('Más de 10000 categorías: crea una selección explícita de entradas o usa otra escala.');break;}}l.entries=[...values].slice(0,10000).map((v,i)=>({label:v,value:v,color:['#56b4e9','#009e73','#e69f00','#cc79a7','#d55e00'][i%5]}));}modeEntries();}));field('Unidades del atributo',inp(l.units,'text',v=>l.units=v));for(const [key,label]of [['color','Uniforme'],['low','Mínimo'],['high','Máximo'],['nullColor','Nulos'],['outside','Fuera de rango / sin correspondencia']] as const)field(label,inp(l[key],'color',v=>l[key]=v));field('Límite mínimo',inp(String(l.min),'number',v=>l.min=v.trim()?Number(v):NaN));field('Límite máximo',inp(String(l.max),'number',v=>l.max=v.trim()?Number(v):NaN));field('Opacidad 0–1',inp(String(l.opacity),'number',v=>l.opacity=Number(v)));
- const entries=document.createElement('div');let page=0;const modeEntries=()=>{entries.replaceChildren();const start=page*40;const info=document.createElement('p');info.textContent=`Entradas ${start+1}–${Math.min(start+40,l.entries.length)} / ${l.entries.length}. Intervalos [mínimo,máximo); marca incluir máximo si corresponde.`;entries.append(info);l.entries.slice(start,start+40).forEach((e,j)=>{const i=start+j,row=document.createElement('fieldset');row.append(inp(e.label,'text',v=>e.label=v),inp(e.color,'color',v=>e.color=v));if(l.mode==='categories')row.append(inp(e.value??'','text',v=>e.value=v));if(l.mode==='intervals'){row.append(inp(String(e.min??''),'number',v=>e.min=v.trim()?Number(v):NaN),inp(String(e.max??''),'number',v=>e.max=v.trim()?Number(v):NaN));const label=document.createElement('label');label.textContent='Incluir máximo ';const check=inp('','checkbox',()=>{});check.checked=!!e.inclusive;check.onchange=()=>e.inclusive=check.checked;label.append(check);row.append(label);}row.append(btn('↑',()=>{if(i)[l.entries[i-1],l.entries[i]]=[l.entries[i],l.entries[i-1]];modeEntries();}),btn('Eliminar entrada',()=>{l.entries.splice(i,1);modeEntries();}));entries.append(row);});entries.append(btn('← Entradas',()=>{page=Math.max(0,page-1);modeEntries();}),btn('Entradas →',()=>{page=Math.min(Math.max(0,Math.ceil(l.entries.length/40)-1),page+1);modeEntries();}),btn('＋ Entrada',()=>{l.entries.push({label:'Nueva',color:l.color,value:'',min:0,max:1});page=Math.floor((l.entries.length-1)/40);modeEntries();}));};this.editor.append(entries);modeEntries();this.editor.append(btn('Guardar y aplicar leyenda',()=>{try{validateLegend(this.model,l);this.legends[this.active]=l;this.error.textContent='';this.renderLibrary();this.recolor();}catch(e){this.fail(e);}}));}
+ private renderEditor(){const l=structuredClone(this.legends[this.active]);this.editor.replaceChildren();const field=(name:string,control:HTMLElement)=>{const label=document.createElement('label');label.textContent=name+' ';control.setAttribute('aria-label',name);label.append(control);this.editor.append(label);};field('Nombre',inp(l.name,'text',v=>l.name=v));field('Atributo',sel(this.model.columns.map(c=>c.name),l.field,v=>{this.legends[this.active]=defaultLegend(this.model,v);this.renderLibrary();this.renderEditor();this.recolor();}));field('Modo',sel(['uniform','continuous','intervals','categories'],l.mode,v=>{l.mode=v as Legend['mode'];if(v==='intervals'&&!l.entries.some(e=>e.min!==undefined))l.entries=[{label:'Intervalo',min:l.min,max:l.max,inclusive:true,color:l.color}];if(v==='categories'&&!l.entries.some(e=>e.value!==undefined)){const c=column(this.model,l.field),values=new Set<string>();for(let i=0;i<this.model.count;i++){const v=value(c,i);if(v!==null)values.add(String(v));if(values.size>10000){this.fail('Más de 10000 categorías: crea una selección explícita de entradas o usa otra escala.');break;}}l.entries=[...values].slice(0,10000).map((v,i)=>({label:v,value:v,color:['#56b4e9','#009e73','#e69f00','#cc79a7','#d55e00'][i%5]}));}modeEntries();}));field('Unidades del atributo',inp(l.units,'text',v=>l.units=v));for(const [key,label]of [['color','Uniforme'],['low','Mínimo'],['high','Máximo'],['nullColor','Nulos'],['outside','Fuera de rango / sin correspondencia']] as const)field(label,inp(l[key],'color',v=>l[key]=v));const lower=inp(String(l.min),'number',v=>l.min=v.trim()?Number(v):NaN);
+ const upper=inp(String(l.max),'number',v=>l.max=v.trim()?Number(v):NaN);
+ field('Límite mínimo',lower);field('Límite máximo',upper);
+ const selected=column(this.model,l.field);
+ if(selected.numeric){
+  let min=Infinity,max=-Infinity;
+  for(let i=0;i<this.model.count;i++){
+   const v=value(selected,i);
+   if(typeof v==='number'){min=Math.min(min,v);max=Math.max(max,v);}
+  }
+  const range=document.createElement('p');
+  range.textContent=min<=max?`${this.sector?'Sector':'Modelo'} · Mínimo: ${min} · Máximo: ${max}`:'Sin valores numéricos válidos';
+  this.editor.append(range);
+  if(min===max){
+   range.append(' · Valor constante. Define límites distintos para crear intervalos.');
+   if(l.mode==='continuous'&&l.min===min&&l.max===min+1)upper.value=String(l.max=max);
+  }
+  if(min<max)this.editor.append(btn('Usar límites detectados',()=>{
+   lower.value=String(l.min=min);upper.value=String(l.max=max);
+  }));
+ }
+ field('Opacidad 0–1',inp(String(l.opacity),'number',v=>l.opacity=Number(v)));
+ const entries=document.createElement('div');let page=0;const modeEntries=()=>{
+  entries.replaceChildren();
+  if(l.mode==='intervals'&&selected.numeric){
+   const count=inp(String(l.entries.length>1?l.entries.length:5),'number',()=>{});
+   count.min='2';count.max='64';count.step='1';
+   const label=document.createElement('label');label.append('Cantidad de intervalos ',count);
+   entries.append(label,btn('Generar intervalos iguales',()=>{
+    try{
+     l.entries=equalOverviewIntervals(l,Number(count.value));
+     page=0;this.error.textContent='';modeEntries();
+    }catch(e){this.fail(e);}
+   }));
+  }
+  const start=page*40;const info=document.createElement('p');info.textContent=`Entradas ${start+1}–${Math.min(start+40,l.entries.length)} / ${l.entries.length}. Intervalos [mínimo,máximo); marca incluir máximo si corresponde.`;entries.append(info);l.entries.slice(start,start+40).forEach((e,j)=>{const i=start+j,row=document.createElement('fieldset');row.append(inp(e.label,'text',v=>e.label=v),inp(e.color,'color',v=>e.color=v));if(l.mode==='categories')row.append(inp(e.value??'','text',v=>e.value=v));if(l.mode==='intervals'){for(const [key,text] of [['min','Desde'],['max','Hasta']] as const){
+   const limit=document.createElement('label');
+   limit.append(text+' ',inp(String(e[key]??''),'number',v=>e[key]=v.trim()?Number(v):NaN));row.append(limit);
+  }const label=document.createElement('label');label.textContent='Incluir máximo ';const check=inp('','checkbox',()=>{});check.checked=!!e.inclusive;check.onchange=()=>e.inclusive=check.checked;label.append(check);row.append(label);}row.append(btn('↑',()=>{if(i)[l.entries[i-1],l.entries[i]]=[l.entries[i],l.entries[i-1]];modeEntries();}),btn('Eliminar entrada',()=>{l.entries.splice(i,1);modeEntries();}));entries.append(row);});entries.append(btn('← Entradas',()=>{page=Math.max(0,page-1);modeEntries();}),btn('Entradas →',()=>{page=Math.min(Math.max(0,Math.ceil(l.entries.length/40)-1),page+1);modeEntries();}),btn('＋ Entrada',()=>{l.entries.push({label:'Nueva',color:l.color,value:'',min:0,max:1});page=Math.floor((l.entries.length-1)/40);modeEntries();}));};this.editor.append(entries);modeEntries();this.editor.append(btn('Guardar y aplicar leyenda',()=>{try{
+   if(l.mode==='intervals')l.entries.sort((a,b)=>a.min!-b.min!);
+
+   validateLegend(this.model,l);this.legends[this.active]=l;this.error.textContent='';this.renderLibrary();this.recolor();}catch(e){this.fail(e);}}));}
  private legendRows(){const l=this.legends[this.active];const rows=l.mode==='uniform'?[{label:'Uniforme',color:l.color}]:l.mode==='continuous'?[{label:String(l.min),color:l.low},{label:String(l.max),color:l.high}]:l.entries.map(e=>({label:e.label+(l.mode==='intervals'?` [${e.min}, ${e.max}${e.inclusive?']':')'}`:` = ${e.value}`),color:e.color}));return[...rows,{label:'Nulos',color:l.nullColor},{label:'Fuera de rango / sin correspondencia',color:l.outside}];}
  private renderLegend(){if(!this.legendBox.querySelector('strong'))return;const l=this.legends[this.active];this.legendBox.querySelector('strong')!.textContent=l.name+' · '+l.field+(l.units?' ('+l.units+')':'');this.legendContent.replaceChildren();if(l.mode==='continuous'){const gradient=document.createElement('div');gradient.style.cssText=`height:14px;background:linear-gradient(to right,${l.low},${l.high})`;gradient.setAttribute('aria-label','Escala continua');this.legendContent.append(gradient);}const rows=this.legendRows();let loaded=0;const more=()=>{const end=Math.min(loaded+200,rows.length);for(let i=loaded;i<end;i++){const row=document.createElement('div'),swatch=document.createElement('i'),text=document.createElement('span');swatch.style.background=rows[i].color;text.textContent=rows[i].label;row.append(swatch,text);this.legendContent.append(row);}loaded=end;if(loaded<rows.length){const b=btn(`Más entradas (${loaded}/${rows.length})`,()=>{b.remove();more();});this.legendContent.append(b);}};more();const fixed=document.createElement('small');fixed.textContent='Límites fijos · modelo completo';this.legendContent.append(fixed);}
  private cutsUI(host:HTMLElement){const note=document.createElement('p');note.textContent='Franjas por centroide: cambian visibles y CSV. Recorte GPU sin tapas: solo recorta la imagen; no altera recuentos ni CSV.';host.append(note);for(const type of ['Franjas','Recorte GPU'])for(const [k,label]of [['x','Este'],['y','Norte'],['z','Elevación']]){const row=document.createElement('label');row.textContent=type+' · '+label;const min=inp('','number',()=>{}),max=inp('','number',()=>{});min.placeholder='Mínimo';max.placeholder='Máximo';min.dataset.projectCut=type+'|'+k+'|0';max.dataset.projectCut=type+'|'+k+'|1';row.append(min,max,btn('Aplicar',()=>{const a=Number(min.value),b=Number(max.value);if(!min.value||!max.value||!Number.isFinite(a)||!Number.isFinite(b)||a>b){this.fail('Introduce límites válidos.');return;}(type==='Franjas'?this.spatial:this.clips)[k]=[a,b];this.updateClips();this.apply();}),btn('Quitar',()=>{delete(type==='Franjas'?this.spatial:this.clips)[k];min.value=max.value='';this.updateClips();this.apply();}));host.append(row);}host.append(btn('Aislar seleccionado',()=>{if(this.selected===undefined){this.fail('Selecciona un bloque.');return;}this.isolate=this.selected;this.apply();}),btn('Ocultar seleccionado',()=>{if(this.selected!==undefined){this.hidden.add(this.selected);this.apply();}}),btn('Restablecer vista completa',()=>{this.spatial={};this.clips={};this.hidden.clear();this.isolate=undefined;host.querySelectorAll<HTMLInputElement>('input').forEach(i=>i.value='');this.filter={join:'AND',children:[]};this.draft=structuredClone(this.filter);this.renderFilters();this.updateClips();this.apply();this.fit();}));}
