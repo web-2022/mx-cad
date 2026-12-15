@@ -222,3 +222,9 @@ Los ZIP y pares binarios pt.dm/tr.dm se leen en un proceso de trabajo como malla
 En un proyecto vacío carga un modelo de bloques DM (suelto o en RAR) y una topografía indexada (ZIP con un par binario o el par pt.dm/tr.dm). Puedes añadirlos juntos o en cualquier orden. La vista conjunta admite estos dos archivos de proyecto. Comprueba que ambos usen el mismo sistema de coordenadas y unidades. MX CAD los superpone sin reproyección ni cambio de escala.
 
 En Archivos activa u oculta cada capa. Selecciona la topografía para modificar su color y opacidad (55 % al inicio), o el modelo para consultar sus sectores. La vista general agrupa los bloques de modelos grandes. Haz doble clic en un grupo para consultar los registros originales. Usa **Ajustar toda la escena** para volver a encuadrar ambos archivos.
+
+### Menú Modelo de bloques
+
+Con un modelo abierto, usa **Modelo de bloques** en la barra superior para editar la leyenda, configurar filtros, calcular estadísticas por campo o mostrar la leyenda gráfica. Arrastra la cabecera de la leyenda para moverla y su esquina inferior derecha para redimensionarla. Los límites largos se muestran abreviados en la vista general. Pasa el puntero sobre el intervalo para ver los límites exactos.
+
+**Estadísticas por campo** usa los registros originales. En la vista general puedes analizar el modelo completo o los bloques que cumplen los filtros de atributos aplicados. En un sector puedes consultar el sector cargado, ese sector con filtros o el archivo completo. Los cortes visuales y la ocultación manual no cambian el cálculo. Las estadísticas numéricas excluyen valores ausentes y muestran media simple y desviación poblacional sin ponderar por volumen. Para categorías se muestran las 30 frecuencias principales y su porcentaje de valores válidos. Si hay más de 50 000 categorías, aplica filtros para reducirlas.

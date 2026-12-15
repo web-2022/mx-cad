@@ -175,7 +175,7 @@ function selectSpace(id:string){
 function measurementContext(){const scene=project?.measurementSceneContext();if(scene)return scene;return{file:project?.measurementFile,id:project?.activeFileId??('drawing:'+draftStore.activeId),unit:documentModel?.header?.$INSUNITS??documentModel?.header?.INSUNITS??documentModel?.units??(bim&&'describe'in bim?bim.describe().msr?.units:undefined)??(bim&&'modelData'in bim?bim.modelData()?.units:undefined)??draftStore.files.find(f=>f.id===draftStore.activeId)?.units,name:currentName||draftStore.files.find(f=>f.id===draftStore.activeId)?.name||'Dibujo activo'};}
 function controls() {
   const unitContext=measurementContext();setMeasurementSource(unitContext.id,unitContext.unit);
-  const locked=!!controller||projectBusy;el('viewport').dataset.projectLocked=String(locked);el('draw-menu').inert=locked;for(const id of ['model-tools','cad-edit-tools'])el(id).inert=locked;document.querySelector<HTMLElement>('.properties')!.inert=locked;
+  const locked=!!controller||projectBusy;el('viewport').dataset.projectLocked=String(locked);el('draw-menu').inert=locked;el('block-menu').inert=locked;for(const id of ['model-tools','cad-edit-tools'])el(id).inert=locked;document.querySelector<HTMLElement>('.properties')!.inert=locked;
   if(bimHost)bimHost.inert=locked;
   (document.querySelector('.cad-dock') as HTMLElement | null)?.toggleAttribute('inert', locked);
   document.querySelector<HTMLElement>('.sidebar')!.inert = locked;
@@ -683,6 +683,23 @@ installDrafting({
  ),
  capture:(x,y,mode,z)=>{const view=bim??(is3D?view3D:undefined);if(view)return view.draftCapture(x,y,mode,z);return tools!.draftCapture(x,y,mode,z);}
 });
+const blockMenu=el<HTMLDetailsElement>('block-menu');
+blockMenu.addEventListener('click',event=>{
+  const action=(event.target as HTMLElement).closest<HTMLElement>('[data-block-tool]')?.dataset.blockTool;
+  if(!action)return;
+  blockMenu.open=false;
+  if(!bim||!('blockTool' in bim)){notice('Abre un modelo de bloques para usar estas herramientas.');return;}
+  if(action==='legend'||action==='filters'){
+    workspaceShell.classList.remove('workspace-maximized');
+    el('maximize').setAttribute('aria-pressed','false');
+    el('expand-right').click();
+    project?.showBlockTools();
+    if(compactLayout.matches)compactPanel('properties');
+  }else if(compactLayout.matches)compactPanel();
+  bim.blockTool(action);
+});
+document.addEventListener('pointerdown',e=>{if(!blockMenu.contains(e.target as Node))blockMenu.open=false;});
+document.addEventListener('keydown',e=>{if(e.key==='Escape')blockMenu.open=false;});
 const drawMenu=el('draw-menu') as HTMLDetailsElement;drawMenu.addEventListener('pointerenter',event=>{if(event.pointerType==='mouse')drawMenu.open=true;});drawMenu.addEventListener('pointerleave',event=>{if(event.pointerType==='mouse'&&!drawMenu.contains(document.activeElement))drawMenu.open=false;});
 
 viewport.addEventListener('mx:draftselect',()=>{tools?.clearSelection();bim?.escape();view3D?.escape();project?.entitySelection();});

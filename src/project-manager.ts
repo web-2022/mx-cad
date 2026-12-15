@@ -713,6 +713,11 @@ export class ProjectManager {
             this.render();
         }
     }
+    showBlockTools(){
+        const id=this.composite?(dataminePair(this.entries)?.blocks.id??this.adapter.context?.().mixed?.active):this.active;
+        const entry=this.entries.find(e=>e.id===id);
+        if(entry)this.inspect(entry);
+    }
     private inspect(e: ProjectEntry) { this.adapter.inspect?.(); this.selected = e.id; document.querySelector('.shell')!.classList.add('has-selection', 'has-project-selection'); this.render(false); }
     render(rebuildTree = true) {
         this.updateUnitWarning();

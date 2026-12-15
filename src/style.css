@@ -454,3 +454,30 @@ h1,h2,h3,h4,h5,h6,small,select,textarea{font-size:var(--ui-text)}
 .msr-appearance label:has(input[type=checkbox]){justify-content:flex-start}
 .msr-appearance p{font-size:13px;line-height:1.45;margin:0}
 .msr-appearance input[type=range]{max-width:150px}
+
+#block-menu summary{white-space:nowrap;font-weight:600;background:var(--surface-inset)}
+#block-menu[open] summary{box-shadow:inset 0 -3px #d99729}
+#block-menu>div{width:215px;z-index:160}
+#block-menu button{text-align:left}
+.block-stage .block-legend{left:12px;top:45px;bottom:auto;width:245px;height:213px;min-width:min(175px,95%);min-height:86px;max-width:98%;max-height:98%;resize:both;overflow:hidden;background:var(--surface);box-shadow:0 4px 16px #102a4326;border-radius:8px;padding:8px 10px 14px}
+.block-legend:not([hidden]){display:flex;flex-direction:column}
+.block-stage .block-legend>div{max-height:none;overflow:auto;min-height:0;overflow-wrap:anywhere}
+.block-legend header{gap:5px;padding-bottom:5px;border-bottom:1px solid var(--control-border);user-select:none}
+.block-legend header strong{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.block-legend header button{white-space:nowrap}
+.block-stage .block-legend:has(>div[hidden]){height:auto!important;min-height:0;resize:none;padding-bottom:6px}
+.block-legend .overview-swatch{flex:none;width:14px;height:14px;border-radius:2px;margin:0}
+.block-statistics{width:min(530px,94vw);max-height:85vh;overflow:auto;background:var(--surface);color:var(--ink);border:1px solid var(--control-border);border-radius:12px;padding:20px;box-shadow:0 14px 60px #122a4540}
+.block-statistics::backdrop{background:#0b203854}
+.block-statistics header,.stat-inputs,.stat-frequency{display:flex;align-items:center;gap:12px;justify-content:space-between}
+.block-statistics h2{margin:0;font-size:17px}
+.stat-inputs{margin:18px 0;flex-wrap:wrap}
+.stat-inputs label{display:grid;gap:6px;flex:1;min-width:150px;font-weight:600}
+.stat-inputs select{width:100%;min-width:0}
+.block-statistics section{font-size:13px;line-height:1.5}
+.block-statistics dl{display:grid;grid-template-columns:1fr auto;gap:1px;background:var(--control-border);border:1px solid var(--control-border);border-radius:8px;overflow:hidden}
+.block-statistics :is(dt,dd){margin:0;padding:6px 10px;background:var(--surface-inset)}
+.block-statistics dd{text-align:right;font-weight:650;font-variant-numeric:tabular-nums}
+.stat-frequency{margin:10px 0;font-variant-numeric:tabular-nums;flex-wrap:wrap}
+.stat-frequency span{width:30%;overflow-wrap:anywhere}
+.stat-frequency meter{flex:1}

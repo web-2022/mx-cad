@@ -1,3 +1,4 @@
+import {FieldStatistics} from "./block-statistics.ts";
 import {column,compileFilter,validateFilter,value,type Filter,type Condition} from './block-data.ts';
 import {datamineHeader,readDatamine} from './datamine-reader.ts';
 
@@ -144,4 +145,23 @@ export async function readDmOverview(file:Blob,progress:(scanned:number,total:nu
   progress(Math.min(last*perPage,count),count);
  }
  return {cells:[...cells.values()],total:count,resolution,matched,field:options.field,numeric,units,range:min<=max?{min,max}:undefined};
+}
+
+export async function dmStatistics(file:Blob,field:string,filter?:Filter,progress=(percent:number)=>{}){
+ const {count,page,perPage,dataStart,allocate,parse,read}=await openDmPages(file);
+ const pages=Math.ceil(count/perPage),step=Math.floor(4194304/page);
+ const attributes=filterFields(filter).add(field);
+ let stats:FieldStatistics|undefined;
+ for(let first=0;first<pages;first+=step){
+  const last=Math.min(first+step,pages),rows=Math.min(count,last*perPage)-first*perPage;
+  const batch=allocate(rows);
+  batch.set(new Uint8Array(await read(first,last)),dataStart);
+  const model=parse(batch,rows,true,attributes),c=column(model,field);
+  stats??=new FieldStatistics(c.numeric);
+  if(filter)validateFilter(model,filter);
+  const matches=filter?compileFilter(model,filter):undefined;
+  for(let i=0;i<rows;i++)if(!matches||matches(i))stats.add(value(c,i));
+  progress(Math.floor(100*last/pages));
+ }
+ return stats!.result();
 }
