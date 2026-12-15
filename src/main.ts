@@ -331,6 +331,19 @@ async function openFiles(files:File[]){
  if(files.some(f=>/\.(nwd|nwc|nwf)$/i.test(f.name))){
   notice('NWD/NWC/NWF no se abren directamente. Convierte el modelo previamente a IFC o GLB/glTF.',true);return;
  }
+ if(files.some(f=>/\.(pt|tr)$/i.test(f.name))){
+  const operation=new AbortController();
+  controller=operation;
+  el('busy').hidden=false;el('progress-text').textContent='Leyendo malla Datamine (.pt + .tr)…';controls();
+  try{
+   const {importWireframes}=await import('./datamine-wireframe');
+   files=await importWireframes(files);
+   if(operation.signal.aborted)return;
+  }catch(error){
+   notice(error instanceof Error?error.message:'No se pudo leer la malla Datamine.',true);
+   return;
+  }finally{controller=undefined;el('busy').hidden=true;controls();}
+ }
  await project?.add(files);
 }
 

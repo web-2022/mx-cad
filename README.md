@@ -210,3 +210,9 @@ Se pueden asignar unidades desde sus propiedades, sin escalar coordenadas. La
 exportación DXF escribe esas unidades. Si un archivo de dibujo y la escena
 declaran unidades distintas, cree uno compatible o consulte cada documento
 individualmente: no se convierten sus geometrías silenciosamente.
+
+### Mallas Datamine (.pt + .tr)
+
+En **Abrir**, selecciona juntos los dos archivos con el mismo nombre base (por ejemplo, `mina.pt` y `mina.tr`) o arrástralos juntos al visor. Puedes incluir varios pares. El archivo de puntos debe contener PID, XP, YP y ZP. El de triángulos debe contener PID1, PID2 y PID3. Se admite DM clásico con firma de 32 o 64 bits y texto simple con encabezados y separadores de coma, punto y coma, tabulación o espacios. Usa punto decimal.
+
+MX CAD genera en memoria un DXF de caras 3D que conserva las coordenadas y el orden de los vértices. Sirve para superficies abiertas y envolventes de sólidos. No comprueba el cierre, no crea sólidos volumétricos ni transfiere atributos. Conserva los originales. Las mallas grandes pueden requerir bastante memoria.
