@@ -278,7 +278,7 @@ export class ProjectManager {
                 const selected = this.selected;
                 await this.activate(this.entries.find(e => e.id === previousActive)!);
                 this.selected = selected;
-                this.adapter.notice('Archivo añadido al árbol. IFC/GLB/glTF se consultan con Abrir individualmente; la escena anterior se conserva.');
+                this.adapter.notice('Archivo añadido al árbol. IFC/GLB/glTF se consultan con doble clic en el archivo. La escena anterior se conserva.');
             }
         }
         catch (error) {
@@ -744,6 +744,38 @@ export class ProjectManager {
         const entry=this.entries.find(e=>e.id===id);
         if(entry)this.inspect(entry);
     }
+    private fileMenu(event: MouseEvent, e: ProjectEntry) {
+        event.preventDefault();
+        event.stopPropagation();
+        if (this.busy) return;
+        document.getElementById('file-actions')?.remove();
+        const menu = document.createElement('div');
+        menu.id = 'file-actions';
+        menu.popover = 'auto';
+        menu.setAttribute('role', 'group');
+        menu.setAttribute('aria-label', e.label ?? e.file.name);
+        const add = (label: string, action: () => void) => {
+            const item = document.createElement('button');
+            item.type = 'button';
+            item.textContent = label;
+            item.onclick = () => {
+                menu.hidePopover();
+                if (!this.busy && this.entries.includes(e)) action();
+            };
+            menu.append(item);
+        };
+        add('Ajustar al archivo', async () => {
+            if (!this.composite && this.active !== e.id) await this.select(e.id);
+            if (this.composite || this.active === e.id) this.adapter.fit?.(e.id);
+        });
+        add('Quitar del proyecto', () => void this.remove(e.id));
+        menu.ontoggle = () => { if (!menu.matches(':popover-open')) menu.remove(); };
+        document.body.append(menu);
+        menu.showPopover();
+        menu.style.left = Math.max(0, Math.min(event.clientX, innerWidth - menu.offsetWidth - 4)) + 'px';
+        menu.style.top = Math.max(0, Math.min(event.clientY, innerHeight - menu.offsetHeight - 4)) + 'px';
+        menu.querySelector('button')!.focus({preventScroll:true});
+    }
     private inspect(e: ProjectEntry) { this.adapter.inspect?.(); this.selected = e.id; document.querySelector('.shell')!.classList.add('has-selection', 'has-project-selection'); this.render(false); }
     render(rebuildTree = true) {
         this.updateUnitWarning();
@@ -778,6 +810,9 @@ export class ProjectManager {
                 visible.onclick = event => event.stopPropagation();
                 visible.onchange = () => void this.visibility(e, visible.checked);
                 const fileButton=button('▣ ' + (e.label ?? e.file.name), () => this.inspect(e));
+                summary.oncontextmenu = event => this.fileMenu(event, e);
+                fileButton.title = 'Clic derecho para ajustar o quitar. Doble clic para ver solo este archivo.';
+                fileButton.ondblclick = () => void this.select(e.id);
                 const tint=this.msrColor(e);
                 if(tint)fileButton.style.borderLeft='5px solid '+(e.color??tint);
                 summary.append(visible,fileButton);
@@ -794,7 +829,6 @@ export class ProjectManager {
                     continue;
                 }
                 if(this.composite&&this.nativeScene&&/\.msr%?$/i.test(e.file.name)){
-                    branch.append(button('Abrir individualmente',()=>void this.select(e.id)));
                     host.append(branch);
                     continue;
                 }
@@ -872,7 +906,6 @@ export class ProjectManager {
                         }
                         branch.append(section);
                     }
-                    branch.append(button('Consultar individualmente', () => void this.select(e.id)));
                 }
                 host.append(branch);
             }
@@ -963,12 +996,7 @@ export class ProjectManager {
                     e.label = rename.value.trim();
                 this.render();
             };
-            panel.append(rename, button('Ajustar al archivo', () => {
-                if (this.composite || this.active === e.id)
-                    this.adapter.fit?.(e.id);
-                else
-                    void this.select(e.id).then(() => this.adapter.fit?.(e.id));
-            }), button('Ajustar toda la escena', () => document.getElementById('fit')!.click()), button('Abrir individualmente', () => void this.select(e.id)), button('Quitar del proyecto', () => void this.remove(e.id)));
+            panel.append(rename);
             const note = document.createElement('p');
             note.className = 'small-note';
             note.textContent = 'El nombre mostrado y la visibilidad son ajustes del proyecto. El archivo original no se modifica. Los controles de filtros pertenecen al modelo activo indicado.';

@@ -507,3 +507,8 @@ h1,h2,h3,h4,h5,h6,small,select,textarea{font-size:var(--ui-text)}
 #local-session.session-error{color:#c44429}
 #project-menu:has(.session-error) #project-trigger{border-color:#d55230}
 #project-trigger.session-pending{box-shadow:inset 0 -3px #df9628}
+
+#file-actions{position:fixed;inset:auto;margin:0;padding:5px;border:1px solid #b8cbe0;border-radius:8px;background:#fff;box-shadow:0 6px 20px #102c5026}
+#file-actions button{display:block;width:100%;text-align:left;border:0;background:transparent}
+#file-actions button:last-child{color:#a12929}
+#file-actions button:is(:hover,:focus-visible){background:#e7f1ff}
