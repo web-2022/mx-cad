@@ -1,36 +1,53 @@
 import {localStatistics,type FieldResult} from './block-statistics';
 import type {Blocks,Filter} from './block-data';
 
-type Source={model:Blocks;field:string;rows:number[];file?:File;filter?:Filter;overview:boolean};
+type Source={model:Blocks;rows:number[];file?:File;filter?:Filter;overview:boolean};
+type Row=FieldResult&{name:string;unit?:string};
 const number=new Intl.NumberFormat('es-PE',{maximumSignificantDigits:10});
-function showResult(host:HTMLElement,r:FieldResult){
- host.replaceChildren();
- const grid=document.createElement('dl');
- const item=(label:string,n:number)=>{
-  const dt=document.createElement('dt'),dd=document.createElement('dd');
-  dt.textContent=label;dd.textContent=number.format(n);grid.append(dt,dd);
- };
- item('Bloques',r.valid+r.missing);item('Con valor',r.valid);item('Sin valor',r.missing);
- host.append(grid);
- if(!r.valid){host.append('Sin valores válidos para este campo y selección.');return;}
- if(r.numbers){
+
+function showTable(host:HTMLElement,rows:Row[]){
+ const total=rows.length?rows[0].missing+rows[0].valid:0;
+ const summary=document.createElement('strong');
+ summary.textContent=number.format(total)+' bloques · '+rows.length+' campos';
+ const scroll=document.createElement('div');
+ scroll.className='stat-scroll';scroll.tabIndex=0;
+ const table=document.createElement('table');
+ table.setAttribute('aria-label','Estadísticas de todos los campos');
+ const header=table.createTHead().insertRow();
+ for(const label of ['Campo','Tipo','Con valor','Sin valor','Mínimo','Máximo','Media','Desv. estándar','Suma','Categorías']){
+  const th=document.createElement('th');th.scope='col';th.textContent=label;header.append(th);
+ }
+ const body=table.createTBody();
+ const frequencies=document.createElement('div');
+ for(const r of rows){
+  const tr=body.insertRow(),th=document.createElement('th');
+  th.scope='row';th.textContent=r.name+(r.unit?' · '+r.unit:'');tr.append(th);
+  tr.insertCell().textContent=r.numeric?'Numérico':'Categoría';
   const n=r.numbers;
-  item('Mínimo',n.min);item('Máximo',n.max);item('Media',n.mean);
-  item('Desviación estándar',n.deviation);item('Suma',n.sum);
-  host.append('Media simple y desviación poblacional. Cada bloque tiene el mismo peso.');
- }else if(r.overflow){
-  host.append('Más de 50 000 categorías. Aplica filtros para consultar frecuencias.');
- }else{
-  item('Categorías',r.distinct);
-  host.append(r.distinct>30?'30 más frecuentes · % de valores válidos':'Frecuencias · % de valores válidos');
+  for(const value of [r.valid,r.missing,n?.min,n?.max,n?.mean,n?.deviation,n?.sum]){
+   const td=tr.insertCell();
+   td.textContent=value===undefined?'—':number.format(value);
+   if(value!==undefined)td.title=String(value);
+  }
+  const categories=tr.insertCell();
+  categories.textContent=r.numeric?'—':r.overflow?'> 50 000':number.format(r.distinct);
+  if(!r.categories.length)continue;
+  const detail=document.createElement('details'),title=document.createElement('summary');
+  title.textContent=r.name+' · '+(r.distinct>30?'30 categorías más frecuentes':'Frecuencias')+' · % de valores válidos';
+  detail.append(title);
   for(const [label,count] of r.categories){
    const line=document.createElement('div'),bar=document.createElement('meter'),name=document.createElement('span');
    name.textContent=label;bar.max=r.valid;bar.value=count;
    line.className='stat-frequency';
    line.append(name,bar,number.format(count)+' · '+(100*count/r.valid).toFixed(2)+' %');
-   host.append(line);
+   detail.append(line);
   }
+  frequencies.append(detail);
  }
+ const note=document.createElement('small');
+ note.textContent='Media simple y desviación poblacional sobre valores válidos. Cada bloque tiene el mismo peso. El guion indica que el cálculo no aplica o no hay valores.';
+ scroll.append(table);
+ host.replaceChildren(summary,scroll,note,frequencies);
 }
 
 export function openStatistics(source:Source){
@@ -38,11 +55,9 @@ export function openStatistics(source:Source){
  dialog.className='block-statistics';
  dialog.setAttribute('aria-label','Estadísticas del modelo de bloques');
  dialog.innerHTML=`<header><h2>Estadísticas del modelo de bloques</h2><button aria-label="Cerrar estadísticas">×</button></header>
- <div class="stat-inputs"><label>Campo<select></select></label><label>Alcance<select></select></label></div>
+ <label class="stat-scope">Alcance <select></select></label>
  <section role="status"></section>`;
- const [field,scope]=dialog.querySelectorAll('select');
- for(const c of source.model.columns)field.add(new Option(c.name+(c.unit?' · '+c.unit:''),c.name));
- field.value=source.field;
+ const scope=dialog.querySelector('select')!;
  const sector=!!source.file&&!source.overview;
  scope.add(new Option(sector?'Sector con filtros de atributos':'Modelo con filtros de atributos','filtered'));
  if(sector)scope.add(new Option('Sector cargado','sector'));
@@ -50,25 +65,26 @@ export function openStatistics(source:Source){
  const output=dialog.querySelector('section')!;
  let worker:Worker|undefined;
  function update(){
-  worker?.terminate();
+  worker?.terminate();worker=undefined;
   const filtered=scope.value==='filtered';
   if(!source.file||sector&&scope.value!=='all'){
-   showResult(output,localStatistics(source.model,field.value,filtered?source.rows:undefined));
+   showTable(output,source.model.columns.map(c=>({name:c.name,unit:c.unit,
+    ...localStatistics(source.model,c.name,filtered?source.rows:undefined)})));
    return;
   }
-  output.textContent='Leyendo bloques originales…';
+  output.textContent='Leyendo todos los campos…';
   const task=worker=new Worker(new URL('./block-statistics.worker.ts',import.meta.url),{type:'module'});
-  task.onerror=()=>{output.textContent='No se pudieron leer las estadísticas.';task.terminate();};
+  task.onerror=()=>{if(worker===task)output.textContent='No se pudieron leer las estadísticas.';task.terminate();};
   task.onmessage=({data})=>{
    if(worker!==task)return;
-   if(data.percent!==undefined){output.textContent='Leyendo bloques originales… '+data.percent+' %';return;}
+   if(data.percent!==undefined){output.textContent='Leyendo todos los campos… '+data.percent+' %';return;}
    task.terminate();
    if(data.error)output.textContent=data.error;
-   else showResult(output,data.result);
+   else showTable(output,data.result);
   };
-  task.postMessage({file:source.file,field:field.value,filter:filtered?source.filter:undefined});
+  task.postMessage({file:source.file,filter:filtered?source.filter:undefined});
  }
- field.onchange=scope.onchange=update;
+ scope.onchange=update;
  dialog.querySelector('button')!.onclick=()=>dialog.close();
  dialog.onclose=()=>{worker?.terminate();dialog.remove();};
  document.body.append(dialog);dialog.showModal();update();

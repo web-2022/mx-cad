@@ -147,21 +147,32 @@ export async function readDmOverview(file:Blob,progress:(scanned:number,total:nu
  return {cells:[...cells.values()],total:count,resolution,matched,field:options.field,numeric,units,range:min<=max?{min,max}:undefined};
 }
 
-export async function dmStatistics(file:Blob,field:string,filter?:Filter,progress=(percent:number)=>{}){
+export async function dmStatisticsTable(file:Blob,filter?:Filter,progress=(percent:number)=>{},field?:string){
  const {count,page,perPage,dataStart,allocate,parse,read}=await openDmPages(file);
  const pages=Math.ceil(count/perPage),step=Math.floor(4194304/page);
- const attributes=filterFields(filter).add(field);
- let stats:FieldStatistics|undefined;
+ const attributes=field?filterFields(filter).add(field):undefined;
+ let stats:{name:string;unit?:string;acc:FieldStatistics}[]|undefined;
  for(let first=0;first<pages;first+=step){
   const last=Math.min(first+step,pages),rows=Math.min(count,last*perPage)-first*perPage;
   const batch=allocate(rows);
   batch.set(new Uint8Array(await read(first,last)),dataStart);
-  const model=parse(batch,rows,true,attributes),c=column(model,field);
-  stats??=new FieldStatistics(c.numeric);
+  const model=parse(batch,rows,!!field,attributes);
+  const columns=field?[column(model,field)]:model.columns;
+  stats??=columns.map(c=>({name:c.name,unit:c.unit,acc:new FieldStatistics(c.numeric)}));
   if(filter)validateFilter(model,filter);
   const matches=filter?compileFilter(model,filter):undefined;
-  for(let i=0;i<rows;i++)if(!matches||matches(i))stats.add(value(c,i));
+  // Evaluate the filter once per original block and reuse it for every field.
+  const selected=matches?Uint8Array.from({length:rows},(_,i)=>Number(matches(i))):undefined;
+  for(let j=0;j<columns.length;j++){
+   const c=columns[j],acc=stats[j].acc;
+   for(let i=0;i<rows;i++)if(!selected||selected[i])acc.add(value(c,i));
+  }
   progress(Math.floor(100*last/pages));
  }
- return stats!.result();
+ return stats!.map(({name,unit,acc})=>({name,unit,...acc.result()}));
+}
+
+export async function dmStatistics(file:Blob,field:string,filter?:Filter,progress=(percent:number)=>{}){
+ const [{name,unit,...result}]=await dmStatisticsTable(file,filter,progress,field);
+ return result;
 }

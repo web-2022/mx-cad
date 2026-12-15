@@ -31,3 +31,18 @@ test('recorrido DM por lotes coincide con los registros originales y el filtro',
  assert.deepEqual((await dmStatistics(file,'ZONE')).categories,[['1',42500],['2',42500]]);
  assert.equal(localStatistics(model,'AU',[]).numbers,undefined);
 });
+
+test('la tabla conserva todos los campos, con filtros y sin coincidencias',async()=>{
+ const {dmStatisticsTable}=await import('../src/datamine-sectors.ts');
+ const file=new Blob([makeDm({rows:85000,rotated:true})]);
+ const model=readDatamine(await file.arrayBuffer());
+ const filter={join:'AND',children:[{field:'ZONE',op:'=',value:'2'}]};
+ const rows=await dmStatisticsTable(file,filter);
+ assert.deepEqual(rows.map(r=>r.name),model.columns.map(c=>c.name));
+ const selected=Array.from({length:42500},(_,i)=>2*i+1);
+ for(const {name,unit,...stats} of rows)assert.deepEqual(stats,localStatistics(model,name,selected));
+ filter.children[0].value='x';
+ const empty=await dmStatisticsTable(file,filter);
+ assert.equal(empty.length,rows.length);
+ assert.ok(empty.every(r=>!r.valid&&!r.missing&&!r.numbers));
+});

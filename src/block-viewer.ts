@@ -529,7 +529,6 @@ export class BlockViewer{
   if(action==='stats'){
    this.statistics?.close();
    this.statistics=openStatistics({model:this.model,rows:this.filtered,file:this.sector?.file,
-    field:(this.overviewActive?this.overviewQuery.field:undefined)??this.legends[this.active].field,
     overview:this.overviewActive,filter:this.overviewQuery.filter});
    return;
   }
