@@ -69,11 +69,37 @@ async function mesh(pt:File,tr:File){
     return new File(chunks,tr.name+'.dxf',{type:'application/dxf'});
 }
 
-export async function importWireframes(files:File[],hasPair=(name:string)=>true){
+// An ordinary block model may also end in pt.dm or tr.dm. Check its schema first.
+async function isMeshTable(file:File,role:string){
+    const prefix=await file.slice(0,4096).arrayBuffer();
+    if(!new Uint8Array(prefix).includes(0))return false;
+    try{
+        const {headerPages,page}=datamineHeader(prefix,file.size,true);
+        const size=headerPages*page;
+        const header=size<=prefix.byteLength?prefix:await file.slice(0,size).arrayBuffer();
+        const fields=new Set(datamineHeader(header,file.size).defs.filter(d=>d.numeric).map(d=>d.name.toUpperCase()));
+        const required=role==='pt'?['PID','XP','YP','ZP']:['PID1','PID2','PID3'];
+        return !fields.has('XC')&&required.every(field=>fields.has(field));
+    }catch{return false;}
+}
+
+export async function importWireframes(files:File[]){
+    const names=new Set(files.map(f=>f.name.toLowerCase()));
     const groups=new Map<string,{pt?:File,tr?:File}>();
     const output:File[]=[];
     for(const file of files){
-        const match=/^(.+)\.(pt|tr)$/i.exec(file.name)??(hasPair(file.name)?/^(.+?)(pt|tr)\.dm$/i.exec(file.name):null);
+        const dm=/^(.+?)(pt|tr)\.dm$/i.exec(file.name);
+        if(dm){
+            const role=dm[2].toLowerCase();
+            const companion=dm[1]+(role==='pt'?'tr.dm':'pt.dm');
+            if(!names.has(companion.toLowerCase())){
+                if(await isMeshTable(file,role))
+                    throw Error(`Selecciona juntos ${file.name} y ${companion} para abrir la malla Datamine.`);
+                output.push(file);
+                continue;
+            }
+        }
+        const match=dm??/^(.+)\.(pt|tr)$/i.exec(file.name);
         if(!match){output.push(file);continue;}
         const key=match[1].toLowerCase(),ext=match[2].toLowerCase() as 'pt'|'tr';
         const group=groups.get(key)??{};

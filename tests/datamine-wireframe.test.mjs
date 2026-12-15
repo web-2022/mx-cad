@@ -86,3 +86,12 @@ test('separa pares, conserva otros archivos y rechaza ambigüedades',async()=>{
  await assert.rejects(importWireframes([pt('a.pt'),pt('A.PT'),tr('a.tr')]),/duplicado/);
  await assert.rejects(importWireframes([pt('a.pt'),tr('b.tr')]),/Selecciona juntos/);
 });
+
+test('un DM de malla suelto indica el acompañante sin confundir modelos de bloques',async()=>{
+ const pt=dm('minapt.dm',['PID','XP','YP','ZP'],[[1,2,3,4]],8);
+ const tr=dm('minaTR.DM',['PID1','PID2','PID3'],[[1,2,3]],4);
+ await assert.rejects(importWireframes([pt]),/Selecciona juntos minapt.dm y minatr.dm/);
+ await assert.rejects(importWireframes([tr]),/Selecciona juntos minaTR.DM y minapt.dm/);
+ const block=dm('concept.dm',['XC','YC','ZC'],[[1,2,3]],8);
+ assert.equal((await importWireframes([block]))[0],block);
+});

@@ -344,15 +344,13 @@ async function openFiles(files:File[]){
  if(files.some(f=>/\.(nwd|nwc|nwf)$/i.test(f.name))){
   notice('NWD/NWC/NWF no se abren directamente. Convierte el modelo previamente a IFC o GLB/glTF.',true);return;
  }
- const names=new Set(files.map(f=>f.name.toLowerCase()));
- const hasPair=(name:string)=>names.has(name.toLowerCase().replace(/(pt|tr)\.dm$/,s=>s==='pt.dm'?'tr.dm':'pt.dm'));
- if(files.some(f=>/\.(pt|tr)$/i.test(f.name)||/(pt|tr)\.dm$/i.test(f.name)&&hasPair(f.name))){
+ if(files.some(f=>/\.(pt|tr)$|(?:pt|tr)\.dm$/i.test(f.name))){
   const operation=new AbortController();
   controller=operation;
   el('busy').hidden=false;el('progress-text').textContent='Leyendo malla Datamine (.pt + .tr)…';controls();
   try{
    const {importWireframes}=await import('./datamine-wireframe');
-   files=await importWireframes(files,hasPair);
+   files=await importWireframes(files);
    if(operation.signal.aborted)return;
   }catch(error){
    notice(error instanceof Error?error.message:'No se pudo leer la malla Datamine.',true);
