@@ -21,7 +21,7 @@ test('local GLB, glTF companions and IFC: geometry, properties, visibility, PNG 
     await page.locator('#plus').click();await page.locator('#fit').click();console.log('GLB: geometría renderizada, nombres y propiedades comprobados');
     await mkdir('test-results',{recursive:true});
     await app.evaluate(({session},save)=>session.defaultSession.on('will-download',(_e,item)=>item.setSavePath(save)),path.resolve('test-results/bim.png'));
-    await page.locator('#export').click();await expect.poll(async()=>{try{return(await readFile('test-results/bim.png')).length>100;}catch{return false;}}).toBe(true);
+    await page.locator('.general summary').click(); await page.locator('#export').click();await expect.poll(async()=>{try{return(await readFile('test-results/bim.png')).length>100;}catch{return false;}}).toBe(true);
     await page.locator('#file-input').setInputFiles('tests/fixtures/model.gltf');await page.locator('#busy').waitFor({state:'hidden'});await expect(page.locator('#notice')).toContainText('Falta el archivo local');
     await page.locator('#file-input').setInputFiles(['tests/fixtures/model.gltf','tests/fixtures/model.bin']);await page.locator('#busy').waitFor({state:'hidden'});await page.locator('#project-properties').getByRole('button',{name:'Abrir individualmente',exact:true}).click();await expect(page.locator('#status')).toContainText('GLTF · 1 elementos');await expect(page.locator('#open')).toBeEnabled();
     const external=JSON.parse(await readFile('tests/fixtures/model.gltf','utf8'));external.buffers[0].uri='https://example.com/model.bin';

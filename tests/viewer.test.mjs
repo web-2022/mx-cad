@@ -42,8 +42,8 @@ test('DXF local: abrir, capas, zoom, PNG y archivo inválido', { timeout: 90000 
     await page.locator('.general summary').click(); await page.locator('#background-light').click();
     assert.equal(await page.locator('.shell').evaluate(n => n.classList.contains('light-view')), true);
     await page.locator('.general summary').click(); await page.locator('#background-dark').click();
-    await page.locator('#panel-toggle').click(); assert.equal(await page.locator('.sidebar').isVisible(), false);
-    await page.locator('#panel-toggle').click(); assert.equal(await page.locator('.sidebar').isVisible(), true);
+    await page.locator('.general summary').click(); await page.locator('#panel-toggle').click(); assert.equal(await page.locator('.sidebar').isVisible(), false);
+    await page.locator('.general summary').click(); await page.locator('#panel-toggle').click(); assert.equal(await page.locator('.sidebar').isVisible(), true);
     await page.locator('#fit').click();
     console.log('Capas y zoom verificados');
     await mkdir('test-results', { recursive: true });
@@ -51,7 +51,7 @@ test('DXF local: abrir, capas, zoom, PNG y archivo inválido', { timeout: 90000 
     await app.evaluate(({ session }, savePath) => {
       globalThis.mxPngDownloadState='pending';session.defaultSession.on('will-download', (_event, item) => {item.setSavePath(savePath);item.once('done',(_event,state)=>globalThis.mxPngDownloadState=state);});
     }, path.resolve('test-results/ejemplo.png'));
-    await page.locator('#export').click();
+    await page.locator('.general summary').click(); await page.locator('#export').click();
     await expect.poll(()=>app.evaluate(()=>globalThis.mxPngDownloadState)).toBe('completed');
     await expect.poll(async () => { try { await access('test-results/ejemplo.png'); return true; } catch { return false; } }).toBe(true);
     const png = await readFile('test-results/ejemplo.png');

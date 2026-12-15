@@ -50,6 +50,32 @@ function showTable(host:HTMLElement,rows:Row[]){
  host.replaceChildren(summary,scroll,note,frequencies);
 }
 
+// A modal dialog stays centered, so both opposite edges move by the same distance.
+function enableResize(dialog:HTMLDialogElement){
+ for(const edge of ['n','s','e','w','ne','nw','se','sw']){
+  const handle=document.createElement('span');
+  handle.className='stat-resize';
+  handle.dataset.edge=edge;
+  handle.style.cursor=edge+'-resize';
+  const horizontal=edge.includes('e')?1:edge.includes('w')?-1:0;
+  const vertical=edge.includes('s')?1:edge.includes('n')?-1:0;
+  handle.title=horizontal&&vertical?'Ajustar ancho y alto':horizontal?'Ajustar ancho':'Ajustar alto';
+  handle.onpointerdown=event=>{
+   if(!event.isPrimary||event.button!==0)return;
+   event.preventDefault();
+   handle.setPointerCapture(event.pointerId);
+   const {width,height}=dialog.getBoundingClientRect();
+   handle.onpointermove=move=>{
+    if(move.pointerId!==event.pointerId||!handle.hasPointerCapture(move.pointerId))return;
+    if(horizontal)dialog.style.width=Math.max(0,width+2*horizontal*(move.clientX-event.clientX))+'px';
+    if(vertical)dialog.style.height=Math.max(0,height+2*vertical*(move.clientY-event.clientY))+'px';
+   };
+   handle.onlostpointercapture=()=>{handle.onpointermove=null;};
+  };
+  dialog.append(handle);
+ }
+}
+
 export function openStatistics(source:Source){
  const dialog=document.createElement('dialog');
  dialog.className='block-statistics';
@@ -87,6 +113,7 @@ export function openStatistics(source:Source){
  scope.onchange=update;
  dialog.querySelector('button')!.onclick=()=>dialog.close();
  dialog.onclose=()=>{worker?.terminate();dialog.remove();};
+ enableResize(dialog);
  document.body.append(dialog);dialog.showModal();update();
  return dialog;
 }

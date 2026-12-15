@@ -387,7 +387,17 @@ function clearWorkspace() {
   el('status').textContent = 'Listo para abrir un plano'; el('coordinates').textContent = 'MX CAD · LOCAL';
   el<HTMLInputElement>('search').value = ''; renderLayers(); renderSpaces();updateProperties(); controls();
 };
+function closeGeneral(){
+  document.querySelector<HTMLDetailsElement>('.general')!.open=false;
+  showExtraTools(false);
+}
 el('panel-toggle').onclick = () => {
+  closeGeneral();
+  if(compactLayout.matches){
+    const opened=workspaceShell.matches('.compact-files,.compact-properties');
+    compactPanel(opened?undefined:'files');
+    return;
+  }
   const hidden = document.querySelector('.shell')!.classList.toggle('panels-hidden');
   el('panel-toggle').setAttribute('aria-pressed', String(hidden));
   requestAnimationFrame(() => viewer.resize());
@@ -464,6 +474,7 @@ el<HTMLInputElement>('reference-input').onchange=async e=>{
   }catch(error){notice(String(error),true);}finally{input.value='';}
 };
 el('export').onclick = async () => {
+  closeGeneral();
   try {
     if(bim&&'png'in bim){bim.png(true);return;}
     if(selectedSheet)paperView?.draw();else if(is3D)view3D?.draw();bim?.render();
@@ -684,10 +695,28 @@ installDrafting({
  capture:(x,y,mode,z)=>{const view=bim??(is3D?view3D:undefined);if(view)return view.draftCapture(x,y,mode,z);return tools!.draftCapture(x,y,mode,z);}
 });
 const blockMenu=el<HTMLDetailsElement>('block-menu');
+// The first click after a mouse hover should leave the choices available.
+let openedOnHover=false;
+blockMenu.addEventListener('pointerenter',event=>{
+  if(event.pointerType!=='mouse'||blockMenu.inert||blockMenu.open)return;
+  openedOnHover=true;
+  blockMenu.open=true;
+});
+blockMenu.addEventListener('pointerleave',event=>{
+  if(event.pointerType==='mouse'&&openedOnHover){
+    blockMenu.open=false;
+    openedOnHover=false;
+  }
+});
 blockMenu.addEventListener('click',event=>{
+  if((event.target as HTMLElement).closest('summary')){
+    if(openedOnHover&&blockMenu.open&&event.detail>0)event.preventDefault();
+    openedOnHover=false;
+    return;
+  }
   const action=(event.target as HTMLElement).closest<HTMLElement>('[data-block-tool]')?.dataset.blockTool;
   if(!action)return;
-  blockMenu.open=false;
+  openedOnHover=false;blockMenu.open=false;
   if(!bim||!('blockTool' in bim)){notice('Abre un modelo de bloques para usar estas herramientas.');return;}
   if(action==='legend'||action==='filters'){
     workspaceShell.classList.remove('workspace-maximized');
