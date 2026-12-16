@@ -1,3 +1,4 @@
+import type {SceneLayer} from './scene-layer';
 import type {Visual} from './file-properties';
 import {LineSegments2} from 'three/addons/lines/LineSegments2.js';
 import {LineSegmentsGeometry} from 'three/addons/lines/LineSegmentsGeometry.js';
@@ -312,12 +313,41 @@ export class CadGpuView {
  }
  getSession(){return{mode:this.mode,opacity:this.opacity,angle:this.angle,tint:this.tint??null,quality:this.quality,points:this.showPoints,overrides:[...this.overrides]};}
  restoreSession(s:any){const modes=['wire','hidden','shaded','edges','transparent'];if(!modes.includes(s.mode)||!Number.isFinite(s.opacity)||s.opacity<0||s.opacity>1||!Number.isFinite(s.angle)||s.angle<1||s.angle>90||!['auto','high','fast'].includes(s.quality)||s.tint!==null&&!/^#[0-9a-f]{6}$/i.test(s.tint)||!Array.isArray(s.overrides))throw Error('Aspecto 3D no válido.');for(const [i,a]of s.overrides)if(!Number.isInteger(i)||!this.surfaces[i]||!modes.includes(a.mode)||!Number.isFinite(a.opacity)||a.opacity<0||a.opacity>1||a.color!=null&&!/^#[0-9a-f]{6}$/i.test(a.color))throw Error('Aspecto de entidad no válido.');this.mode=s.mode;this.opacity=s.opacity;this.angle=s.angle;this.tint=s.tint??undefined;this.quality=s.quality;this.showPoints=!!s.points;this.overrides=new Map(s.overrides);for(const[id,value]of Object.entries({'surface-mode':s.mode,'surface-opacity':String(s.opacity),'surface-angle':String(s.angle),'surface-quality':s.quality,'surface-tint':s.tint??'#00ff00'}))(this.panel.querySelector('#'+id) as HTMLInputElement).value=value;(this.panel.querySelector('#surface-use-tint') as HTMLInputElement).checked=!!s.tint;(this.panel.querySelector('#surface-points') as HTMLInputElement).checked=this.showPoints;if(this.points)this.points.visible=this.showPoints;this.represent();}
- setProjectStyle(id:string,color:string|undefined,opacity:number,update=true){this.projectStyles.set(id,{color,opacity});if(update&&!this.projectAppearanceFrame)this.projectAppearanceFrame=requestAnimationFrame(()=>{this.projectAppearanceFrame=0;this.updateAppearance();});}
+ private terrain=new Map<string,SceneLayer>();
+ attachDxf(layers:SceneLayer[]){
+  const drawing=this.orbitBounds();
+  for(const layer of layers){
+   layer.align(this.getWorldOrigin());
+   this.terrain.set(layer.entry.id,layer);
+   this.scene.add(layer.group);
+  }
+  // Keep small underground works legible when the terrain extends far beyond them.
+  const focus=!drawing.isEmpty()&&layers.some(layer=>{
+   if(!layer.group.visible)return false;
+   const b=layer.bounds();
+   return b.min.x<=drawing.min.x&&b.max.x>=drawing.max.x&&
+    b.min.y<=drawing.min.y&&b.max.y>=drawing.max.y&&
+    b.getSize(new T.Vector3()).length()>3*drawing.getSize(new T.Vector3()).length();
+  });
+  if(focus&&layers.length===1)this.frameBox(drawing);
+  else this.fit();
+ }
+ terrainMeshes(id:string){return this.terrain.get(id)?.meshes??[];}
+ terrainVisible(id:string,visible:boolean){
+  const layer=this.terrain.get(id);
+  if(!layer)return false;
+  layer.group.visible=visible;this.queueDraw();return true;
+ }
+ setProjectStyle(id:string,color:string|undefined,opacity:number,update=true){const terrain=this.terrain.get(id);if(terrain){terrain.style(color,opacity);this.queueDraw();return;}this.projectStyles.set(id,{color,opacity});if(update&&!this.projectAppearanceFrame)this.projectAppearanceFrame=requestAnimationFrame(()=>{this.projectAppearanceFrame=0;this.updateAppearance();});}
  refreshMeasurements(){this.selectionDetail();}
  private orbitBounds(selection=false){const box=new T.Box3(),component=this.selected===undefined?undefined:this.components[this.selected];
   for(let i=0;i<this.surfaces.length;i++)if(this.visible(i)&&(!selection||component!==undefined&&this.components[i]===component))for(const p of this.surfaces[i].points)box.expandByPoint(new T.Vector3(p.x-this.origin.x,p.y-this.origin.y,(p.z??0)-this.origin.z));
   for(const shape of this.lineSources)if(this.isolated===undefined&&shape.entity?.isVisible!==false&&this.doc?.layers[shape.layer]?.isVisible!==false&&!this.doc?.layers[shape.layer]?.isFrozen&&(!selection||shape===this.selectedShape))for(const p of shape.points)box.expandByPoint(new T.Vector3(p.x-this.origin.x,p.y-this.origin.y,(p.z??0)-this.origin.z));
-  if(!selection)box.union(new T.Box3().setFromObject(this.draftSolidGroup));return box;
+  if(!selection){
+   box.union(new T.Box3().setFromObject(this.draftSolidGroup));
+   for(const layer of this.terrain.values())if(layer.group.visible)box.union(layer.bounds());
+  }
+  return box;
  }
  private orbitSelection(){const box=this.orbitBounds(true);return box.isEmpty()?undefined:box.getCenter(new T.Vector3());}
  private orbitHit(x:number,y:number){const face=this.hit(x,y),line=this.pickLine(x,y);const r=this.canvas.getBoundingClientRect(),ray=new T.Raycaster();ray.setFromCamera(new T.Vector2((x-r.left)/r.width*2-1,1-(y-r.top)/r.height*2),this.camera);this.draftSolidGroup.updateMatrixWorld(true);const solid=ray.intersectObjects(this.draftSolidGroup.children,false)[0];const hits=[face,line,solid].filter(Boolean).sort((a,b)=>a!.distance-b!.distance);const p=hits[0]?.point;return p?new T.Vector3(p.x,p.y,p.z??0):undefined;}
@@ -330,8 +360,9 @@ export class CadGpuView {
   const {min,max}=this.draftBounds;
   radius=Math.max(radius,Math.hypot(...(['x','y','z'] as const).map(axis=>Math.max(Math.abs(min[axis]-this.origin[axis]),Math.abs(max[axis]-this.origin[axis])))));
  }for(let i=0;i<this.positions.length;i+=3)radius=Math.max(radius,Math.hypot(this.positions[i],this.positions[i+1],this.positions[i+2]));if(this.lines?.geometry.boundingSphere===null)this.lines.geometry.computeBoundingSphere();if(this.points?.geometry.boundingSphere===null)this.points.geometry.computeBoundingSphere();return Math.max(radius,this.lines?.geometry.boundingSphere?.radius??0,this.points?.geometry.boundingSphere?.radius??0);}
- fit(){const radius=this.radius();this.camera.near=Math.max(radius/10000,.001);this.camera.far=radius*100;this.camera.zoom=1;const aspect=this.host.clientWidth/Math.max(this.host.clientHeight,1);const h=radius*1.15/Math.min(aspect,1);this.camera.left=-h*aspect;this.camera.right=h*aspect;this.camera.top=h;this.camera.bottom=-h;this.camera.updateProjectionMatrix();this.orbit.target.set(0,0,0);if(this.camera.position.length()<radius*2)this.camera.position.normalize().multiplyScalar(radius*3);this.orbit.update();this.orbitNavigation.framed();this.queueDraw();}
- fitFile(id:string){const box=new T.Box3();for(const s of [...this.surfaces,...this.lineSources])if(s.entity?.mxProjectId===id)for(const p of s.points)box.expandByPoint(new T.Vector3(p.x-this.origin.x,p.y-this.origin.y,(p.z??0)-this.origin.z));if(box.isEmpty()){this.fit();return;}const center=box.getCenter(new T.Vector3()),radius=Math.max(box.getSize(new T.Vector3()).length()/2,.001),direction=this.camera.position.clone().sub(this.orbit.target).normalize();this.orbit.target.copy(center);this.camera.position.copy(center).addScaledVector(direction,radius*3);const aspect=this.host.clientWidth/this.host.clientHeight,h=radius*1.15/Math.min(aspect,1);this.camera.left=-h*aspect;this.camera.right=h*aspect;this.camera.top=h;this.camera.bottom=-h;this.camera.zoom=1;this.camera.updateProjectionMatrix();this.orbit.update();this.queueDraw();}
+ fit(){if(this.terrain.size){const box=this.orbitBounds();if(!box.isEmpty())return this.frameBox(box);}const radius=this.radius();this.camera.near=Math.max(radius/10000,.001);this.camera.far=radius*100;this.camera.zoom=1;const aspect=this.host.clientWidth/Math.max(this.host.clientHeight,1);const h=radius*1.15/Math.min(aspect,1);this.camera.left=-h*aspect;this.camera.right=h*aspect;this.camera.top=h;this.camera.bottom=-h;this.camera.updateProjectionMatrix();this.orbit.target.set(0,0,0);if(this.camera.position.length()<radius*2)this.camera.position.normalize().multiplyScalar(radius*3);this.orbit.update();this.orbitNavigation.framed();this.queueDraw();}
+ fitFile(id:string){const box=this.terrain.get(id)?.bounds()??new T.Box3();for(const s of [...this.surfaces,...this.lineSources])if(s.entity?.mxProjectId===id)for(const p of s.points)box.expandByPoint(new T.Vector3(p.x-this.origin.x,p.y-this.origin.y,(p.z??0)-this.origin.z));if(box.isEmpty()){this.fit();return;}this.frameBox(box);}
+ private frameBox(box:any){const center=box.getCenter(new T.Vector3()),radius=Math.max(box.getSize(new T.Vector3()).length()/2,.001),direction=this.camera.position.clone().sub(this.orbit.target).normalize();this.camera.near=Math.max(radius/10000,.001);this.camera.far=radius*100;this.orbit.target.copy(center);this.camera.position.copy(center).addScaledVector(direction,radius*3);const aspect=this.host.clientWidth/this.host.clientHeight,h=radius*1.15/Math.min(aspect,1);this.camera.left=-h*aspect;this.camera.right=h*aspect;this.camera.top=h;this.camera.bottom=-h;this.camera.zoom=1;this.camera.updateProjectionMatrix();this.orbit.update();this.queueDraw();}
  fitSelection(){if(this.selected===undefined)return;const root=this.components[this.selected],box=new T.Box3();for(let i=0;i<this.surfaces.length;i++)if(this.components[i]===root)for(const p of this.surfaces[i].points)box.expandByPoint(new T.Vector3(p.x-this.origin.x,p.y-this.origin.y,(p.z??0)-this.origin.z));if(box.isEmpty())return;const center=box.getCenter(new T.Vector3()),radius=Math.max(box.getSize(new T.Vector3()).length()/2,.001),direction=this.camera.position.clone().sub(this.orbit.target).normalize();this.orbit.target.copy(center);this.camera.position.copy(center).addScaledVector(direction,radius*3);const aspect=this.host.clientWidth/this.host.clientHeight,h=radius*1.15/Math.min(aspect,1);this.camera.left=-h*aspect;this.camera.right=h*aspect;this.camera.top=h;this.camera.bottom=-h;this.camera.zoom=1;this.camera.updateProjectionMatrix();this.orbit.update();this.queueDraw();}
  zoom(f:number){this.camera.zoom=Math.max(1e-8,Math.min(1e8,this.camera.zoom*f));this.camera.updateProjectionMatrix();this.queueDraw();}
  zoomWindow(b:{x:number;y:number;width:number;height:number}){const r=this.canvas.getBoundingClientRect(),x=(b.x+b.width/2)/r.width*2-1,y=1-(b.y+b.height/2)/r.height*2,p=new T.Vector3(x,y,0).unproject(this.camera),offset=p.sub(this.orbit.target);this.camera.position.add(offset);this.orbit.target.add(offset);this.zoom(Math.min(r.width/b.width,r.height/b.height));this.orbit.update();}
@@ -343,6 +374,6 @@ export class CadGpuView {
  private interaction(){clearTimeout(this.settle);this.moving=true;this.applyQuality();this.queueDraw();}
  private finishInteraction(){clearTimeout(this.settle);this.settle=window.setTimeout(()=>{this.settle=0;this.moving=false;this.applyQuality();this.queueDraw();},160);}
  draw(full=true){this.applyQuality(full);const started=performance.now();if(this.frame){cancelAnimationFrame(this.frame);this.frame=0;}if(this.destroyed||!this.host.clientWidth||!this.host.clientHeight)return;this.renderer.render(this.scene,this.camera);this.orbitNavigation?.draw();this.metrics.frames++;this.metrics.lastFrameMs=performance.now()-started;this.metrics.drawCalls=this.renderer.info.render.calls;const inverse=this.camera.quaternion.clone().invert(),axes:any={};for(const [key,v]of [['x',[1,0,0]],['y',[0,1,0]],['z',[0,0,1]]] as const){const p=new T.Vector3(...v).applyQuaternion(inverse);axes[key]={x:p.x,y:p.y};}this.host.parentElement?.dispatchEvent(new CustomEvent('mx:axes',{detail:axes}));}
- private release(){this.clearWide();this.selectedShape=undefined;this.selected=undefined;this.highlight();this.mark();this.clearRepresent();for(const o of [this.lines,this.points])if(o){o.geometry.dispose();o.material.dispose();this.root.remove(o);}this.lines=undefined;this.points=undefined;this.ranges=[];this.edges=[];this.edgeCache.clear();this.index=new TriangleIndex([]);this.sharedPosition=undefined;this.sharedNormal=undefined;this.sharedColor=undefined;}
+ private release(){for(const layer of this.terrain.values())layer.dispose();this.terrain.clear();this.clearWide();this.selectedShape=undefined;this.selected=undefined;this.highlight();this.mark();this.clearRepresent();for(const o of [this.lines,this.points])if(o){o.geometry.dispose();o.material.dispose();this.root.remove(o);}this.lines=undefined;this.points=undefined;this.ranges=[];this.edges=[];this.edgeCache.clear();this.index=new TriangleIndex([]);this.sharedPosition=undefined;this.sharedNormal=undefined;this.sharedColor=undefined;}
  destroy(){cancelAnimationFrame(this.projectAppearanceFrame);clearTimeout(this.settle);this.destroyed=true;if(this.frame)cancelAnimationFrame(this.frame);this.release();for(const mesh of this.draftSolidGroup.children)mesh.material.dispose();for(const geometry of this.draftSolidGeometries.values())geometry.dispose();this.orbitNavigation.dispose();this.orbit.dispose();this.observer.disconnect();this.renderer.dispose();this.renderer.forceContextLoss();this.canvas.remove();this.panel.remove();this.propertiesButton.remove();}
 }

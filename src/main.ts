@@ -1,3 +1,4 @@
+import {SceneLayer} from './scene-layer';
 import {wireFile} from './datamine-overlay';
 import {datamineHeader} from './datamine-reader';
 import {msrScene,msrTint,type NativeModel} from './msr-scene';
@@ -630,7 +631,26 @@ project=new ProjectManager({
      el('tab').textContent=el('context-name').textContent=currentName;
    }finally{controller=undefined;el('busy').hidden=true;controls();}
  },
- meshes:id=>bim?.propertyMeshes(id)??[],
+ async prepareDxf(file){
+  const operation=new AbortController();
+  controller=operation;el('busy').hidden=false;controls();
+  try{return await importSurface(file,operation.signal,n=>el('progress-text').textContent='Leyendo superficie DXF… '+n+' %');}
+  finally{controller=undefined;el('busy').hidden=true;controls();}
+ },
+ attachDxf(items){
+  if(!view3D)throw Error('Vista CAD 3D no disponible.');
+  const origin=view3D.getWorldOrigin();
+  const layers=items.map(({entry,surface})=>{
+   const layer=new SceneLayer(entry,origin,'#799a86');
+   layer.native(surface.result);layer.style(entry.color,entry.opacity);
+   return layer;
+  });
+  view3D.attachDxf(layers);
+  modelSpatialFaces=true;
+  el('status').textContent=items.reduce((n,x)=>n+x.surface.report.triangles,0).toLocaleString()+' triángulos DXF · '+documentModel!.entities.length.toLocaleString()+' entidades CAD';
+  el('notice').hidden=true;
+ },
+ meshes:id=>bim?.propertyMeshes(id)??view3D?.terrainMeshes(id)??[],
  visual:(entries,composite)=>{
   if(bim){
    for(const e of entries){
@@ -642,6 +662,14 @@ project=new ProjectManager({
     if('refreshMesh' in bim)bim.refreshMesh();else bim.render();
    }
    return;
+  }
+  if(view3D)for(const e of entries){
+   const meshes=view3D.terrainMeshes(e.id);
+   if(!meshes.length||!e.visual)continue;
+   const key=JSON.stringify(e.visual);
+   if(lastLook.get(meshes[0])===key)continue;
+   for(const mesh of meshes)meshLook(mesh,e.visual);
+   lastLook.set(meshes[0],key);view3D.draw();
   }
   const renderer=viewer.renderer as any;
   const styles=new Map(entries.filter(e=>e.visual).map(e=>[composite?e.id:'',e.visual!]));
@@ -657,7 +685,7 @@ project=new ProjectManager({
    else view3D?.setProjectStyle(id,color,opacity);
  },
  context:()=>({mixed:bim&&'getMixedSession'in bim?bim.getMixedSession():undefined}),
- fileVisibility:(id,visible)=>{if(bim&&'setFileVisible'in bim){el('viewport').classList.remove('file-view-hidden');bim.setFileVisible(visible,id);return true;}const mapping=documentModel?.metadata.mxSourceLayers as Record<string,{id:string;visible:boolean;frozen:boolean}>|undefined;if(!mapping&&documentModel&&!documentModel.metadata.mxProjectComposite){el('viewport').classList.toggle('file-view-hidden',!visible);if(!visible)tools?.escape();controls();return true;}if(!mapping||!view3D||!documentModel)return false;const states=(documentModel.metadata.mxFileVisibility??={}) as Record<string,boolean>;states[id]=visible;for(const [key,source]of Object.entries(mapping))if(source.id===id&&documentModel.layers[key]){documentModel.layers[key].isVisible=visible&&source.visible;documentModel.layers[key].isFrozen=source.frozen;}view3D.updateAppearance();return true;},
+ fileVisibility:(id,visible)=>{if(view3D?.terrainVisible(id,visible))return true;if(bim&&'setFileVisible'in bim){el('viewport').classList.remove('file-view-hidden');bim.setFileVisible(visible,id);return true;}const mapping=documentModel?.metadata.mxSourceLayers as Record<string,{id:string;visible:boolean;frozen:boolean}>|undefined;if(!mapping&&documentModel&&!documentModel.metadata.mxProjectComposite){el('viewport').classList.toggle('file-view-hidden',!visible);if(!visible)tools?.escape();controls();return true;}if(!mapping||!view3D||!documentModel)return false;const states=(documentModel.metadata.mxFileVisibility??={}) as Record<string,boolean>;states[id]=visible;for(const [key,source]of Object.entries(mapping))if(source.id===id&&documentModel.layers[key]){documentModel.layers[key].isVisible=visible&&source.visible;documentModel.layers[key].isFrozen=source.frozen;}view3D.updateAppearance();return true;},
  selectItem:id=>{if(bim&&'selectItem'in bim)bim.selectItem(id);},
  inspect:()=>{tools?.clearSelection();bim?.escape();},
  space:id=>selectSpace(id),

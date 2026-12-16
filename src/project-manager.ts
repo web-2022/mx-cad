@@ -47,6 +47,8 @@ interface Adapter {
     };
     restore(state: any, resources: File[]): Promise<void>;
     combined(doc: CadDocument, state?: any): void;
+    prepareDxf(file:File):Promise<import('./dxf-surface').Surface|undefined>;
+    attachDxf(layers:{entry:ProjectEntry;surface:import('./dxf-surface').Surface}[]):void;
     mixed(input: MixedInput, state?: any): Promise<void>;
     fileVisibility?(id: string, visible: boolean): boolean;
     fileAppearance?(id: string, color: string | undefined, opacity: number): void;
@@ -74,12 +76,26 @@ export class ProjectManager {
     get activeFileId(){return this.active;}
     get measurementFile() { return this.entries.find(e => e.id === this.active)?.file; }
 
+    private surfaces=new WeakMap<File,import('./dxf-surface').Surface>();
+    private get indexedCad(){
+        return this.entries.some(e=>this.infos.get(e.id)?.msr?.dxf)&&this.entries.some(e=>this.docs.has(e.id))
+            &&this.entries.every(e=>this.docs.has(e.id)||this.infos.get(e.id)?.msr?.dxf);
+    }
+    private async prepareTerrain(e:ProjectEntry){
+        const surface=this.surfaces.get(e.file)??await this.adapter.prepareDxf(e.file);
+        if(surface){
+            this.surfaces.set(e.file,surface);
+            this.infos.set(e.id,{msr:surface.report,count:surface.report.meshes,items:[],bounds:surface.report.bounds});
+            return surface;
+        }
+    }
     private get nativeScene(){
         const sources=this.entries.filter(e=>!/\.(ifc|glb|gltf)$/i.test(e.file.name));
         return sources.length>1&&sources.every(e=>/\.msr%?$/i.test(e.file.name))&&sources.some(e=>this.infos.get(e.id)?.msr?.indexed);
     }
     private renderGroup?:{others:ProjectEntry[]};
     private msrColor(e:ProjectEntry){
+        if(this.composite&&this.infos.get(e.id)?.msr?.dxf)return '#799a86';
         const others=this.composite?this.renderGroup?.others:undefined;
         const ordinal=others?.indexOf(e)??-1;
         if(ordinal>=0)return ordinal?msrTint(ordinal-1):'#779bc2';
@@ -244,6 +260,9 @@ export class ProjectManager {
             for (const file of models) {
                 const e: ProjectEntry = { id: crypto.randomUUID(), file, companions: /\.msr$/i.test(file.name)?[...companions,...files.filter(f=>pairedBackup(f)&&f.name.slice(0,-1).toLowerCase()===file.name.toLowerCase())]:companions, resources: [], state: null, visible: true, opacity: 1 };
                 e.expanded=previousIDs.size===0&&models.length===1&&/\.(dwg|dxf|msr%?)$/i.test(e.file.name);this.entries.push(e);
+                if(incoming.some(x=>/\.dwg$/i.test(x.file.name))&&/\.dxf$/i.test(file.name)&&file.size>=64*1024**2&&await this.prepareTerrain(e)){
+                    e.opacity=.28;added.push(e);continue;
+                }
                 if(wireFile(file)){
                     e.opacity=.55;
                     if(pair){added.push(e);continue;}
@@ -258,7 +277,7 @@ export class ProjectManager {
                 if(!await this.activate(added[0]))this.entries=[];
                 return;
             }
-            if(datamineScene(this.entries)){
+            if(this.indexedCad||datamineScene(this.entries)){
                 await this.combine(true);
                 return;
             }
@@ -347,7 +366,7 @@ export class ProjectManager {
             this.active = undefined;
             this.composite = false;
             if (this.entries.length) {
-                if(wasPair&&this.entries.length===1)await this.select(this.entries[0].id);
+                if((wasPair||this.infos.get(this.entries[0].id)?.msr?.dxf)&&this.entries.length===1)await this.select(this.entries[0].id);
                 else if(wasPair)await this.combine();
                 else if(this.entries.length===1&&/\.msr%?$/i.test(this.entries[0].file.name))await this.select(this.entries[0].id);
                 else if (this.entries.some(e => /\.(dwg|dxf|msr%?|dm|dmx|csv|txt|tsv)$/i.test(e.file.name)))
@@ -398,6 +417,10 @@ export class ProjectManager {
                 return true;
             }
             const cad = this.entries.filter(e => /\.(dwg|dxf|msr%?)$/i.test(e.file.name)), blocks = this.entries.filter(e => /\.(dm|dmx|csv|txt|tsv)$/i.test(e.file.name));
+            if(cad.some(e=>/\.dwg$/i.test(e.file.name))){
+                for(const e of cad)if(/\.dxf$/i.test(e.file.name)&&e.file.size>=64*1024**2&&!this.infos.has(e.id)&&!this.docs.has(e.id))
+                    await this.prepareTerrain(e);
+            }
             for (const e of [...cad, ...blocks])
                 if (!this.docs.has(e.id) && !this.models.has(e.id) && !this.infos.get(e.id)?.msr?.indexed && !await this.activate(e))
                     throw Error('No se pudo leer ' + e.file.name);
@@ -409,6 +432,23 @@ export class ProjectManager {
                 this.selected=activeID??this.selected??cad[0].id;
                 this.snapshot();
                 return true;
+            }
+            if(this.indexedCad){
+                const drawings=cad.filter(e=>this.docs.has(e.id));
+                const layers=[];
+                for(const entry of cad.filter(e=>!this.docs.has(e.id))){
+                    const surface=await this.prepareTerrain(entry);
+                    if(!surface)throw Error('No se pudo leer '+entry.file.name);
+                    if(entry.opacity===1&&entry.visual?.alpha===undefined)entry.opacity=.28;
+                    layers.push({entry,surface});
+                }
+                const doc=combineCad(drawings.map(entry=>({entry:{...entry,visible:true,color:undefined,opacity:1},doc:this.docs.get(entry.id)!})));
+                doc.metadata.mxProjectStyles=Object.fromEntries(drawings.map(e=>[e.id,{color:e.color,opacity:e.opacity}]));
+                this.adapter.combined(doc);
+                for(const e of drawings)if(!e.visible)this.adapter.fileVisibility?.(e.id,false);
+                this.adapter.attachDxf(layers);
+                this.active=undefined;this.composite=true;this.selected=layers[0].entry.id;
+                this.snapshot();return true;
             }
             if(cad.some(e=>this.infos.get(e.id)?.msr?.indexed)){this.adapter.notice('Las mallas grandes se consultan individualmente para conservar la malla completa. Los archivos permanecen en el árbol.',true);return false;}
             if (blocks.length) {
@@ -603,7 +643,9 @@ export class ProjectManager {
             this.models = new Map();
             this.infos = new Map();
             this.composite = false;
-            const e = (p.combined?datamineScene(this.entries)?.blocks:undefined)??this.entries.find(e => e.id === p.active) ?? this.entries[0];
+            const drawing=p.combined&&this.entries.some(x=>/\.dxf$/i.test(x.file.name)&&x.file.size>=64*1024**2)
+                ?this.entries.find(x=>/\.dwg$/i.test(x.file.name)):undefined;
+            const e = (p.combined?datamineScene(this.entries)?.blocks:undefined)??drawing??this.entries.find(e => e.id === p.active) ?? this.entries[0];
             viewChanged = true;
             if(!e)this.adapter.clear();
             if (e&&!await this.activate(e))
@@ -973,7 +1015,7 @@ export class ProjectManager {
             const unit=declaredUnit??assignedUnit;
             if(displayed.includes(e))fileProperties(panel,e,doc,meshes,unit?unitDefinitions[unit].symbol:'u',apply,!!scene?.mixed);
             const msr=(doc?.metadata.mxMsrSource??this.infos.get(e.id)?.msr) as import('./msr-import').MsrReport|undefined;
-            if(msr){const summary=document.createElement('p');summary.textContent=msr.datamine?`Datamine · ${msr.vertices} puntos · ${msr.triangles} triángulos`:msr.dxf?`DXF · ${msr.records} caras · ${msr.triangles} triángulos · Vista individual 3D`:`MSR nativo experimental · ${msr.meshes} malla(s) · ${msr.curves??0} curva(s) (${msr.closedCurves??0} cerradas) · ${msr.markers?msr.markers+' marcadores · ':''}${msr.vertices} vértices · ${msr.triangles} caras. Color uniforme recuperado cuando está declarado y verificado; otros materiales y atributos pueden faltar. ${msr.indexed?'Vista indexada completa; DXF de esta malla grande no disponible.':'La exportación DXF es parcial.'} El original se conserva en el proyecto.`;panel.append(summary);}
+            if(msr){const summary=document.createElement('p');summary.textContent=msr.datamine?`Datamine · ${msr.vertices} puntos · ${msr.triangles} triángulos`:msr.dxf?`DXF · ${msr.records} caras · ${msr.triangles} triángulos · Vista 3D`:`MSR nativo experimental · ${msr.meshes} malla(s) · ${msr.curves??0} curva(s) (${msr.closedCurves??0} cerradas) · ${msr.markers?msr.markers+' marcadores · ':''}${msr.vertices} vértices · ${msr.triangles} caras. Color uniforme recuperado cuando está declarado y verificado; otros materiales y atributos pueden faltar. ${msr.indexed?'Vista indexada completa; DXF de esta malla grande no disponible.':'La exportación DXF es parcial.'} El original se conserva en el proyecto.`;panel.append(summary);}
             if (doc) {
                 const min = doc.header?.EXTMIN ?? doc.header?.$EXTMIN, max = doc.header?.EXTMAX ?? doc.header?.$EXTMAX;
                 const xyz = (p: any) => p && ['x', 'y', 'z'].every(k => Number.isFinite(p[k])) ? [p.x, p.y, p.z] : undefined;
