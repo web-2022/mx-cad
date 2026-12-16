@@ -135,3 +135,15 @@ test('límites originales antes de agrupar y generar intervalos para la leyenda'
  const empty=await readDmOverview(file,()=>{},{field:'AU',filter:{join:'AND',children:[{field:'AU',op:'>',value:30000}]}});
  assert.equal(empty.range,undefined);
 });
+
+test('la geometría secundaria conserva bloques, rotación y medidas al cruzar lotes',async()=>{
+ const {readDmGeometry}=await import('../src/datamine-sectors.ts');
+ const {readDatamine}=await import('../src/datamine-reader.ts');
+ const bytes=makeDm({rows:60001,rotated:true});
+ const direct=readDatamine(await new Blob([bytes]).arrayBuffer());
+ const geometry=await readDmGeometry(new Blob([bytes]));
+ assert.equal(geometry.count,60001);
+ assert.deepEqual(geometry.positions,direct.positions);
+ assert.deepEqual(geometry.sizes,direct.sizes);
+ assert.deepEqual(geometry.basis,Array.from(direct.basis));
+});

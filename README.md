@@ -155,13 +155,13 @@ confirmados. Guarde `.mxproject` para continuar trabajando en otra sesión.
 
 ### Archivos RAR
 
-**Cargar archivos** admite RAR con modelos o planos compatibles. La extracción se ejecuta en el equipo mediante WebAssembly. Se admiten hasta 512 MiB por RAR comprimido, 768 MiB por entrada y 1500 MiB de contenido compatible extraído en total. Los RAR cifrados o de varios volúmenes se deben extraer primero.
+**Cargar archivos** admite RAR con modelos o planos compatibles. La extracción se ejecuta en el equipo mediante WebAssembly. Se admiten hasta 512 MiB por RAR comprimido, 768 MiB por entrada y 1500 MiB de contenido compatible extraído en total. Los RAR cifrados o de varios volúmenes se deben extraer primero. Para archivos grandes dentro de un RAR con varias entradas se usa almacenamiento temporal del navegador. La recuperación de sesión conserva una sola copia del RAR cuando ocupa menos que los originales.
 
 ### Modelos DM grandes
 
 Abre el `.dm` extraído directamente en **Cargar archivos**. A partir de 128 MiB, MX CAD abre automáticamente la vista general del archivo completo y lee el DM local por páginas. Usa **Ver sector cargado** si quieres consultar los registros en orden. Usa **Anterior**, **Siguiente** o **Ir al registro** para navegar por el orden del archivo, o **Buscar por coordenadas XYZ** para cargar centros de bloques dentro de un rango en coordenadas de mundo. La búsqueda puede recorrer el archivo completo y se puede cancelar. Si el rango supera la capacidad de un sector, **Siguiente** continúa la búsqueda.
 
-Los filtros, estadísticas y exportaciones CSV se aplican al sector cargado. Los DM grandes adicionales se superponen mediante sus vistas generales. Para explorar sus sectores, haz doble clic sobre el archivo. El proyecto completo admite hasta 2 GiB de originales. Se admite el mismo formato DM heredado de 32 o 64 bits que utiliza el lector ordinario.
+Los filtros, estadísticas y exportaciones CSV se aplican al sector cargado. En una escena Datamine, los DM secundarios de hasta 512 MiB se dibujan bloque por bloque. Para los que superan ese tamaño se usa la vista general agrupada. Para explorar sus sectores, haz doble clic sobre el archivo. El proyecto completo admite hasta 2 GiB de originales. Se admite el mismo formato DM heredado de 32 o 64 bits que utiliza el lector ordinario.
 
 En **Vista general**, el visor recorre el DM completo y muestra hasta 12.000 grupos de bloques. Los colores indican la cantidad por grupo y las cajas muestran su extensión aproximada. Haz doble clic en un grupo para abrir sus bloques originales. Si hay más de un sector de detalle, usa **Siguiente**. Los filtros por atributos, las propiedades individuales y el CSV están disponibles en el detalle.
 
@@ -221,7 +221,7 @@ Los pares binarios pt.dm/tr.dm se leen en un proceso de trabajo como mallas inde
 
 En **Cargar archivos** selecciona tus modelos de bloques y las mallas, juntos o en varias cargas. También puedes abrir un ZIP con varios pares y modelos DM. Mantén juntos los dos archivos de cada par. Los archivos deben compartir coordenadas y unidades. MX CAD conserva las coordenadas de origen sin reproyección automática.
 
-Usa las casillas de **Archivos** para ocultar y mostrar cada modelo. Con clic derecho puedes ajustar la vista al archivo o quitarlo. Para cambiar color, brillo o transparencia, selecciona la malla. Los modelos DM grandes se muestran agrupados en la vista general. El primero de ellos queda activo para explorar sectores. Para examinar otro, haz doble clic en su nombre y después elige **Volver a la escena del proyecto**. La capacidad depende de la memoria del navegador y de la GPU.
+Usa las casillas de **Archivos** para ocultar y mostrar cada modelo. Con clic derecho puedes ajustar la vista al archivo o quitarlo. Para cambiar color, brillo o transparencia, selecciona la malla. En un conjunto con DM grandes se activa el primer DM inferior a 128 MiB si existe. Los modelos secundarios se leen por páginas, sin cargar todas sus columnas en memoria. Para examinar otro, haz doble clic en su nombre y después elige **Volver a la escena del proyecto**. La capacidad depende de la memoria del navegador y de la GPU.
 
 ### Menú Modelo de bloques
 

@@ -579,6 +579,8 @@ project=new ProjectManager({
        const surface=await importSurface(e.file,operation.signal,n=>progress(n+' %'));
        if(!surface)throw Error('Malla vacía');
        layer.native(surface.result);faces+=surface.report.triangles;
+      }else if(/\.dm$/i.test(e.file.name)&&e.file.size<=512*1024**2){
+       await layer.dm(operation.signal);
       }else if(largeDm(e.file)){
        await view.loadOverviewLayer(layer,operation.signal,progress);grouped++;
       }else if(models.has(e.id))layer.blocks(models.get(e.id)!);
@@ -602,7 +604,8 @@ project=new ProjectManager({
     view.attachLayers(layers);
     el('mode-badge').textContent='DATAMINE · 3D';
     el('tab').textContent=el('context-name').textContent='Proyecto · Datamine';
-    el('status').textContent=faces.toLocaleString()+' triángulos · '+(layers.length+1)+' archivos';
+    const total=view.sceneBlockCount();
+    el('status').textContent=total.toLocaleString()+' bloques · '+(faces?faces.toLocaleString()+' triángulos · ':'')+(layers.length+1)+' archivos';
     notice(failed.length?'No se pudieron representar — '+failed.join(' — '):'Archivos en coordenadas originales.'+(grouped?' Los DM grandes adicionales se muestran agrupados. Doble clic para consultar sus sectores.':''),!!failed.length);
    }catch(error){for(const layer of layers)layer.dispose();throw error;}
    finally{controller=undefined;el('busy').hidden=true;controls();}

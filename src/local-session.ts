@@ -1,4 +1,4 @@
-import {expandArchives,originalArchive} from './project-rar';
+import {expandArchives,originalArchive,reclaimArchives} from './project-rar';
 import {recoverData,type sessionData} from './project-data';
 
 type Capture=ReturnType<typeof sessionData>&{name:string};
@@ -42,7 +42,7 @@ function readCopy(db:IDBDatabase){
   const files=new Map<string,StoredFile>();
   read.onsuccess=()=>{
    const record:RecordData|undefined=read.result;
-   record?.keys.forEach(key=>{
+   new Set(record?.keys).forEach(key=>{
     const f=obj.get(key);f.onsuccess=()=>files.set(key,f.result);
    });
   };
@@ -71,12 +71,14 @@ export class LocalSession {
   trigger.classList.toggle('session-pending',text.endsWith('…'));
  }
  private describe(data:Capture|null){
-  const keys=(data?.files??[]).map(file=>{
+  const members=(data?.files??[]).map(file=>originalArchive.has(file)?{name:file.name,size:file.size}:null);
+  const keys=(data?.files??[]).map(source=>{
+   const file=originalArchive.get(source)??source;
    let id=this.fileIds.get(file);
    if(!id){id=crypto.randomUUID();this.fileIds.set(file,id);}
    return id;
   });
-  return {keys,json:JSON.stringify(data?{name:data.name,state:data.state,keys}:null)};
+  return {keys,json:JSON.stringify(data?{name:data.name,state:data.state,keys,members}:null)};
  }
  async start(restore:(name:string,p:ReturnType<typeof recoverData>)=>Promise<boolean>){
   try{
@@ -92,9 +94,17 @@ export class LocalSession {
    if(state){
     this.message('Restaurando sesión…');
     const files:File[]=[];
-    for(const key of state.keys){
+    const expanded=new Map<string,File[]>();
+    for(const [i,key] of state.keys.entries()){
      const f=saved.files.get(key);
      if(!f)throw Error('Falta un archivo de recuperación.');
+     const member=state.members?.[i];
+     if(member&&f instanceof File){
+      if(!expanded.has(key))expanded.set(key,await expandArchives([f],new AbortController()));
+      const item=expanded.get(key)!.find(x=>x.name===member.name&&x.size===member.size);
+      if(!item)throw Error('Falta '+member.name+' en el RAR.');
+      this.fileIds.set(f,key);files.push(item);continue;
+     }
      const file=await unpack(f);
      this.fileIds.set(file,key);files.push(file);
     }
@@ -137,13 +147,13 @@ export class LocalSession {
   if(!this.db)return;
   await this.writing?.catch(()=>{});
   this.failedRestore=false;
-  await this.save(true);
+  await this.save(true);reclaimArchives();
  }
  private async commit(data:Capture|null,record:RecordData){
   const previous=this.last;
   const fresh=new Map<string,StoredFile>();
   for(const [i,file] of (data?.files??[]).entries()){
-   if(!previous?.keys.includes(record.keys[i]))fresh.set(record.keys[i],await pack(file));
+   if(!previous?.keys.includes(record.keys[i])&&!fresh.has(record.keys[i]))fresh.set(record.keys[i],await pack(originalArchive.get(file)??file));
   }
   // Compare revisions and replace files and metadata in a single transaction.
   await new Promise<void>((resolve,reject)=>{

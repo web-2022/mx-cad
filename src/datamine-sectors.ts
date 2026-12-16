@@ -176,3 +176,21 @@ export async function dmStatistics(file:Blob,field:string,filter?:Filter,progres
  const [{name,unit,...result}]=await dmStatisticsTable(file,filter,progress,field);
  return result;
 }
+
+// Decode only geometry for secondary files, in page-aligned batches.
+export async function readDmGeometry(file:Blob){
+ const {count,page,perPage,dataStart,read,allocate,parse}=await openDmPages(file);
+ const pages=Math.ceil(count/perPage),step=Math.max(1,Math.floor(4*1024**2/page));
+ const positions=new Float64Array(3*count),sizes=new Float64Array(3*count);
+ let basis:number[]=[];
+ for(let start=0;start<pages;start+=step){
+  const end=Math.min(start+step,pages),rows=Math.min((end-start)*perPage,count-start*perPage);
+  const data=allocate(rows);
+  data.set(new Uint8Array(await read(start,end)),dataStart);
+  const batch=parse(data,rows,true);
+  basis=Array.from(batch.basis);
+  positions.set(batch.positions,3*start*perPage);
+  sizes.set(batch.sizes,3*start*perPage);
+ }
+ return {positions,sizes,count,basis};
+}

@@ -250,7 +250,7 @@ export class ProjectManager {
                     e.opacity=.55;
                     if(pair){added.push(e);continue;}
                 }
-                if(pair&&largeDm(file)&&pair.blocks.file!==file){added.push(e);continue;}
+                if(pair&&/\.dm$/i.test(file.name)&&pair.blocks.file!==file){added.push(e);continue;}
                 if (e&&!await this.activate(e)) {
                     this.entries = this.entries.filter(x => x !== e);
                 }else added.push(e);
@@ -381,7 +381,7 @@ export class ProjectManager {
             }
             if(pair){
                 for(const item of pair.others){
-                    if(wireFile(item.file)||largeDm(item.file)||this.docs.has(item.id)||this.models.has(item.id)||this.infos.get(item.id)?.msr?.indexed)continue;
+                    if(wireFile(item.file)||/\.dm$/i.test(item.file.name)||this.docs.has(item.id)||this.models.has(item.id)||this.infos.get(item.id)?.msr?.indexed)continue;
                     if(!await this.activate(item))throw Error('No se pudo leer '+item.file.name);
                 }
                 if(this.active!==pair.blocks.id&&!await this.activate(pair.blocks))return false;
@@ -992,7 +992,7 @@ export class ProjectManager {
                 limits.textContent = text;
                 panel.append(limits);
             }
-            if (pair&&(model||largeDm(e.file))&&pair.blocks!==e)panel.append(button('Consultar modelo',()=>void this.select(e.id)));
+            if (pair&&(model||/\.dm$/i.test(e.file.name))&&pair.blocks!==e)panel.append(button('Consultar modelo',()=>void this.select(e.id)));
             if (!pair && model && this.composite && e.id !== scene?.mixed?.active)
                 panel.append(button('Editar filtros, leyendas y cortes', () => this.changeActiveBlock(e.id)));
             if (scene?.mixed?.settings[e.id] || this.composite && (doc||meshes.length||pair?.others.includes(e)||this.nativeScene&&/\.msr%?$/i.test(e.file.name))) {

@@ -1,12 +1,13 @@
 import * as T from 'three';
 import type {ProjectEntry} from './project-data';
-import type {Blocks} from './block-data';
+import type {readDmGeometry} from './datamine-sectors';
 import type {DmOverview} from './datamine-sectors';
 import type {MsrResult} from './msr';
 import type {CadOverlay} from './mixed-cad';
 
 // Keep the original coordinates in doubles. GPU coordinates stay local to each file.
 export class SceneLayer {
+ blockCount=0;
  readonly group=new T.Group();
  readonly meshes:any[]=[];
  private box=new T.Box3();
@@ -41,7 +42,21 @@ export class SceneLayer {
   if(data.faces.length)this.surface(data.faces);
   if(data.lines.length)this.group.add(new T.LineSegments(this.geometry(data.lines),new T.LineBasicMaterial()));
  }
- blocks(model:Blocks){
+ async dm(signal:AbortSignal){
+  const model=await new Promise<Awaited<ReturnType<typeof readDmGeometry>>>((resolve,reject)=>{
+   const worker=new Worker(new URL('./dm-geometry.worker.ts',import.meta.url),{type:'module'});
+   const stop=()=>{worker.terminate();signal.removeEventListener('abort',abort);};
+   const abort=()=>{stop();reject(new DOMException('Cancelado','AbortError'));};
+   if(signal.aborted)return abort();
+   signal.addEventListener('abort',abort,{once:true});
+   worker.onerror=()=>{stop();reject(Error('No se pudo leer la geometría DM.'));};
+   worker.onmessage=({data})=>{stop();if(data.error)reject(Error(data.error));else resolve(data.model);};
+   worker.postMessage(this.entry.file);
+  });
+  this.blocks(model);
+ }
+ blocks(model:{positions:Float64Array;sizes:Float64Array;count:number;basis:ArrayLike<number>}){
+  this.blockCount=model.count;
   const b=model.basis,base=new T.Matrix4().set(b[0],b[3],b[6],0,b[1],b[4],b[7],0,b[2],b[5],b[8],0,0,0,0,1);
   const mesh=new T.InstancedMesh(new T.BoxGeometry(),new T.MeshLambertMaterial(),model.count);
   const mat=new T.Matrix4(),size=new T.Vector3();
@@ -53,6 +68,7 @@ export class SceneLayer {
   mesh.computeBoundingBox();this.box.union(mesh.boundingBox);this.group.add(mesh);
  }
  overview(data:DmOverview){
+  this.blockCount=data.total;
   const mesh=new T.InstancedMesh(new T.BoxGeometry(),new T.MeshLambertMaterial(),data.cells.length);
   const mat=new T.Matrix4();
   data.cells.forEach(({box:b},i)=>{
