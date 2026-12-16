@@ -119,6 +119,7 @@ const DEFAULT_OPTIONS: Required<CanvasViewerOptions> = {
 };
 
 export class CadCanvasRenderer {
+  fileWidths=new Map<string,number>();
   captureCanvas(): HTMLCanvasElement {
     this.render();
     return captureCanvasLayers([this.canvas]);
@@ -455,6 +456,8 @@ export class CadCanvasRenderer {
     const lineweightPixels = typeof weight === 'number' && weight > 0 ? (this.opts.paperScale?weight/100*this.opts.paperScale:weight/30) : 1;
     const worldWidthPixels = cadEntityWorldStrokeWidth(entity) * Math.abs(this.view.scale);
     ctx.lineWidth = Math.max((plotWeight!==undefined && this.opts.paperScale ? 0.1 : 1), Math.min(256, Math.max(lineweightPixels, Number.isFinite(worldWidthPixels) ? worldWidthPixels : 0)));
+    const override=this.fileWidths.get(String(entity.mxProjectId??''));
+    if(override&&/^(LINE|LWPOLYLINE|POLYLINE|POLYLINE_2D|POLYLINE_3D)$/i.test(entity.type))ctx.lineWidth=override;
     const linePattern = applyLinePattern ? resolveCadLinePattern(entity, this.document) : undefined;
     ctx.setLineDash(linePattern
       ? linePattern.segments.map((length) => Math.max(0.05, length * this.view.scale))

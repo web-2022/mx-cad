@@ -152,6 +152,9 @@ export class BimViewer {
       material.depthWrite=source.opacity===1;
     }
   }
+  propertyMeshes(id:string){
+    return this.msrReport?this.root.children.filter((o:any)=>o.isMesh&&(!this.sources.size||o.userData.sourceId===id)):[];
+  }
   setSourceStyle(id:string,color:string|undefined,opacity:number){
     const source=this.sources.get(id);
     if(source){Object.assign(source,{color,opacity});this.syncSources();this.render();}

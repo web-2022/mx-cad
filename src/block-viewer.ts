@@ -685,6 +685,9 @@ export class BlockViewer{
  render(){const start=performance.now();this.renderer.render(this.scene,this.camera);this.orbitNavigation?.draw();this.metrics.drawSubmitMs=performance.now()-start;const q=this.camera.quaternion.clone().invert(),axes:any={};for(const [name,p]of [['x',[1,0,0]],['y',[0,1,0]],['z',[0,0,1]]] as const){const a=new T.Vector3(...p).applyQuaternion(q);axes[name]={x:a.x,y:a.y};}document.getElementById('viewport')?.dispatchEvent(new CustomEvent('mx:axes',{detail:axes}));}
  png(legend=true){this.render();const out=document.createElement('canvas');out.width=this.canvas.width;out.height=this.canvas.height;const ctx=out.getContext('2d')!;ctx.drawImage(this.canvas,0,0);if(legend&&!this.overviewActive){const rows=this.legendRows(),l=this.legends[this.active],scale=out.width/this.stage.clientWidth;ctx.save();ctx.scale(scale,scale);const x=12,y=16,w=Math.min(320,this.stage.clientWidth-24),height=Math.min((rows.length+3)*20,this.stage.clientHeight-32),limit=Math.max(0,Math.floor(height/20)-3);ctx.fillStyle='#18253a';ctx.fillRect(x,y,w,height);ctx.font='11px sans-serif';ctx.fillStyle='white';ctx.fillText(l.name+' · '+l.field+' '+l.units,x+8,y+16,w-16);rows.slice(0,limit).forEach((r,i)=>{ctx.fillStyle=r.color;ctx.fillRect(x+8,y+26+i*20,12,12);ctx.fillStyle='white';ctx.fillText(r.label,x+28,y+37+i*20,w-36);});ctx.fillText(rows.length>limit?`Leyenda parcial: ${limit}/${rows.length}; consulta JSON.`:'Límites fijos · modelo completo',x+8,y+height-8,w-16);ctx.restore();}const a=document.createElement('a');a.href=out.toDataURL('image/png');a.download=this.name+'.png';a.click();}
  private terrain?:DatamineOverlay;
+ mixedLook(id:string,v:import('./file-properties').Visual){this.mixed?.fileLook(id,v);}
+ propertyMeshes(id:string){return this.terrain?.id===id?[this.terrain.mesh]:[];}
+ refreshMesh(){this.request();}
  attachTerrain(entry:ProjectEntry,surface:Surface){
   const layer=new DatamineOverlay(entry,surface);
   this.terrain?.dispose();

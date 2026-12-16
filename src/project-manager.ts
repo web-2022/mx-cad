@@ -28,7 +28,10 @@ function projectFilename(value: string) {
     return base && !/[<>:"/\\|?*\x00-\x1f]/.test(base) ? base + '.mxproject' : undefined;
 }
 
+import {fileProperties} from './file-properties';
 interface Adapter {
+    meshes(id:string):any[];
+    visual(entries:ProjectEntry[],composite:boolean):void;
     jointDatamine(terrain:ProjectEntry):Promise<void>;
     jointMsr(entries:ProjectEntry[]):Promise<void>;
     locked?(busy:boolean):void;
@@ -644,7 +647,7 @@ export class ProjectManager {
             this.render();
         }
     }
-    private fingerprint() { this.snapshot(); return JSON.stringify([measurementSettings,draftStore.files,draftStore.activeId,this.entries.map(e => ({ id: e.id, label: e.label, visible: e.visible, opacity: e.opacity, color: e.color, state: e.state }))]); }
+    private fingerprint() { this.snapshot(); return JSON.stringify([measurementSettings,draftStore.files,draftStore.activeId,this.entries.map(e => ({ id: e.id, label: e.label, visible: e.visible, opacity: e.opacity, visual: e.visual, color: e.color, state: e.state }))]); }
     private askBeforeReplacing(title: string, downloaded = false) {
         const dialog = document.getElementById('new-project-dialog') as HTMLDialogElement;
         document.getElementById('replace-project-title')!.textContent = title;
@@ -777,6 +780,9 @@ export class ProjectManager {
         menu.querySelector('button')!.focus({preventScroll:true});
     }
     private inspect(e: ProjectEntry) { this.adapter.inspect?.(); this.selected = e.id; document.querySelector('.shell')!.classList.add('has-selection', 'has-project-selection'); this.render(false); }
+    refreshVisual(){
+        this.adapter.visual(this.entries.filter(e=>this.composite||e.id===this.active),this.composite);
+    }
     render(rebuildTree = true) {
         this.updateUnitWarning();
         const host = document.getElementById('project-tree')!;
@@ -932,6 +938,9 @@ export class ProjectManager {
         const legacy = document.querySelector<HTMLElement>('.properties>.panel-content');
         if (legacy)
             legacy.hidden = !!selected && selected.id !== this.active;
+        const displayed=this.entries.filter(e=>this.composite||e.id===this.active);
+        const apply=()=>this.adapter.visual(displayed,this.composite);
+        if(!this.busy)apply();
         if (selected) {
             const e = selected, doc = this.docs.get(e.id), model = this.models.get(e.id), heading = document.createElement('h2');
             heading.textContent = e.label ?? e.file.name;
@@ -940,6 +949,9 @@ export class ProjectManager {
             const declaredUnit=unitKey(doc?.header?.$INSUNITS??doc?.header?.INSUNITS??doc?.units??this.infos.get(e.id)?.msr?.units??model?.units);const assignedUnit=measurementSettings.assignments[e.id];
             info.textContent = (e.file.name.split('.').pop() ?? '').toUpperCase() + ' · ' + (declaredUnit?'Unidades declaradas: '+unitDefinitions[declaredUnit].label:assignedUnit?'Unidades asignadas en el proyecto: '+unitDefinitions[assignedUnit].label:'Unidades no declaradas') + ' · ' + (model ? model.count + ' bloques' : doc ? doc.entities.length + ' entidades' : this.infos.has(e.id) ? this.infos.get(e.id).count + ' elementos' : this.composite&&dataminePair(this.entries)?'Escena Datamine':'Consulta individual') + ' · ' + (e.visible ? 'Visible' : 'Oculto');
             panel.append(info);
+            const meshes=displayed.includes(e)?this.adapter.meshes(e.id):[];
+            const unit=declaredUnit??assignedUnit;
+            if(displayed.includes(e))fileProperties(panel,e,doc,meshes,unit?unitDefinitions[unit].symbol:'u',apply,!!scene?.mixed);
             const msr=(doc?.metadata.mxMsrSource??this.infos.get(e.id)?.msr) as import('./msr-import').MsrReport|undefined;
             if(msr){const summary=document.createElement('p');summary.textContent=msr.datamine?`Datamine · ${msr.vertices} puntos · ${msr.triangles} triángulos`:msr.dxf?`DXF · ${msr.records} caras · ${msr.triangles} triángulos · Vista individual 3D`:`MSR nativo experimental · ${msr.meshes} malla(s) · ${msr.curves??0} curva(s) (${msr.closedCurves??0} cerradas) · ${msr.markers?msr.markers+' marcadores · ':''}${msr.vertices} vértices · ${msr.triangles} caras. Color uniforme recuperado cuando está declarado y verificado; otros materiales y atributos pueden faltar. ${msr.indexed?'Vista indexada completa; DXF de esta malla grande no disponible.':'La exportación DXF es parcial.'} El original se conserva en el proyecto.`;panel.append(summary);}
             if (doc) {
@@ -978,14 +990,15 @@ export class ProjectManager {
                 opacity.step = '.05';
                 opacity.value = String(scene?.mixed?.settings[e.id]?.opacity ?? e.opacity);
                 opacity.setAttribute('aria-label', 'Opacidad de ' + (e.label ?? e.file.name));
-                opacity.oninput = () => { e.opacity = Number(opacity.value); void this.appearance(e); };
+                opacity.oninput = () => { if(e.visual)delete e.visual.alpha; e.opacity = Number(opacity.value); void this.appearance(e); };
                 label.append(opacity);
                 const color = document.createElement('input');
                 color.type = 'color';
                 color.value = e.color ?? this.msrColor(e) ?? '#ffffff';
                 color.setAttribute('aria-label', 'Color visual de ' + (e.label ?? e.file.name));
                 color.onchange = () => { e.color = color.value; void this.appearance(e); };
-                panel.append(label, color, button('Color original', () => { e.color = undefined; color.value = this.msrColor(e)??'#ffffff'; void this.appearance(e); }));
+                if(!panel.querySelector('[aria-label="Transparencia"]')&&(model||meshes.length||scene?.mixed))panel.append(label);
+                panel.append(color, button('Color original', () => { e.color = undefined; color.value = this.msrColor(e)??'#ffffff'; void this.appearance(e); }));
             }
             const rename = document.createElement('input');
             rename.value = e.label ?? e.file.name;
@@ -1026,12 +1039,12 @@ export class ProjectManager {
             if(label)label.style.borderLeftColor=e.color??tint;
         }
         if (this.adapter.context && !this.adapter.context().mixed) {
-            this.adapter.fileAppearance?.(e.id, e.color, e.opacity);
+            this.adapter.fileAppearance?.(e.id, e.color, e.visual?.alpha===undefined?e.opacity:1-e.visual.alpha/100);
             return;
         }
         const state = this.adapter.capture().state;
         if (!state?.mixed?.settings[e.id]) {
-            this.adapter.fileAppearance?.(e.id, e.color, e.opacity);
+            this.adapter.fileAppearance?.(e.id, e.color, e.visual?.alpha===undefined?e.opacity:1-e.visual.alpha/100);
             return;
         }
         Object.assign(state.mixed.settings[e.id], { opacity: e.opacity, color: e.color ?? null });

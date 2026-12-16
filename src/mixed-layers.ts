@@ -1,3 +1,8 @@
+import {LineSegments2} from 'three/addons/lines/LineSegments2.js';
+import {LineSegmentsGeometry} from 'three/addons/lines/LineSegmentsGeometry.js';
+import {LineMaterial} from 'three/addons/lines/LineMaterial.js';
+import {meshLook} from './mesh-look';
+import type {Visual} from './file-properties';
 import * as T from 'three';
 import {BlockIndex,type Box} from './block-index';
 import {TriangleIndex,type Triangle} from './cad-surfaces';
@@ -21,7 +26,7 @@ export class MixedLayers {
    for(let i=0;i<data.faces.length;i+=9){const item=bucket(data.faceLayers[i/3]??'0');for(let j=0;j<9;j++)item.faces.push(data.faces[i+j]);for(let j=0;j<3;j++)item.faceColors.push(data.faceColors[i/3+j]);}
    for(const[name,item]of layerData){const child=new T.Group(),flags=source.doc.layers[name];child.visible=flags?.isVisible!==false&&!flags?.isFrozen;group.add(child);cad.set(name,child);
     if(item.lines.length){const m=new T.LineBasicMaterial({vertexColors:true}),object=new T.LineSegments(geometry(item.lines,item.lineColors),m);materials.push(m);child.add(object);object.raycast=()=>{};this.metrics.cadSegments+=item.lines.length/6;}
-    if(item.faces.length){const g=geometry(item.faces,item.faceColors);g.computeVertexNormals();const m=new T.MeshLambertMaterial({vertexColors:true,side:T.DoubleSide});materials.push(m);child.add(new T.Mesh(g,m));const triangleOwner=this.triangleOwners.length;this.triangleOwners.push({file:owner,group:child});for(let i=0;i<item.faces.length;i+=9){const p=(n:number)=>({x:item.faces[n]-origin[0],y:item.faces[n+1]-origin[1],z:item.faces[n+2]-origin[2]});triangles.push({a:p(i),b:p(i+3),c:p(i+6),owner:triangleOwner});}this.metrics.cadTriangles+=item.faces.length/9;}
+    if(item.faces.length){const g=geometry(item.faces,item.faceColors);g.computeVertexNormals();const m=new T.MeshPhongMaterial({vertexColors:true,side:T.DoubleSide,shininess:5});materials.push(m);child.add(new T.Mesh(g,m));const triangleOwner=this.triangleOwners.length;this.triangleOwners.push({file:owner,group:child});for(let i=0;i<item.faces.length;i+=9){const p=(n:number)=>({x:item.faces[n]-origin[0],y:item.faces[n+1]-origin[1],z:item.faces[n+2]-origin[2]});triangles.push({a:p(i),b:p(i+3),c:p(i+6),owner:triangleOwner});}this.metrics.cadTriangles+=item.faces.length/9;}
    }
    const layer:Layer={id:source.id,name:source.name,group,materials,cad,setting:{visible:true,opacity:source.opacity,color:source.color??null},bounds,active:false,count:data.lines.length/6+data.faces.length/9};this.layers.push(layer);this.root.add(group);this.resources.push(...materials);this.row(layer,`${data.lines.length/6} segmentos · ${data.faces.length/9} caras`);for(const warning of data.warnings)warnings.push(source.name+': '+warning);
   }
@@ -37,6 +42,32 @@ export class MixedLayers {
    const legendInfo=document.createElement('details'),summary=document.createElement('summary');summary.textContent='Leyenda de '+source.name;legendInfo.append(summary);const text=document.createElement('p');text.textContent=legend.name+' · '+legend.field+' '+legend.units;legendInfo.append(text);if(legend.mode==='continuous'){const gradient=document.createElement('div');gradient.style.cssText=`height:12px;background:linear-gradient(to right,${legend.low},${legend.high})`;legendInfo.append(gradient);const range=document.createElement('small');range.textContent=legend.min+' a '+legend.max;legendInfo.append(range);}else for(const e of legend.entries.slice(0,100)){const p=document.createElement('p'),swatch=document.createElement('span');swatch.style.cssText='display:inline-block;width:12px;height:12px;margin-right:6px;background:'+e.color;p.append(swatch,document.createTextNode(e.label));legendInfo.append(p);}this.panel.append(legendInfo);
   }
   this.triangleIndex=new TriangleIndex(triangles);this.scene.add(this.root);for(const layer of this.layers)this.apply(layer);const info=document.createElement('details'),summary=document.createElement('summary');summary.textContent='Compatibilidad y unidades de la escena';info.append(summary);for(const warning of [...new Set(warnings)]){const p=document.createElement('p');p.textContent=warning;info.append(p);}this.panel.append(info);
+ }
+ private looks=new Map<string,string>();
+ fileLook(id:string,v:Visual){
+  const layer=this.layers.find(l=>l.id===id&&l.cad),key=JSON.stringify(v);
+  if(!layer||this.looks.get(id)===key)return;
+  this.looks.set(id,key);
+  for(const child of layer.cad!.values())for(const object of [...child.children]){
+   if(object.isMesh&&!object.isLineSegments2){
+    meshLook(object,v);
+    for(const edge of object.children)if(!this.resources.includes(edge.material))this.resources.push(edge.material);
+   }
+   if(!object.isLineSegments||object.isLineSegments2||v.width===undefined)continue;
+   let wide=object.userData.wide;
+   if(!wide&&v.width>1){
+    const g=new LineSegmentsGeometry(),a=object.geometry.attributes;
+    g.setPositions(a.position.array);g.setColors(a.color.array);
+    const m=new LineMaterial({vertexColors:true});
+    wide=new LineSegments2(g,m);object.userData.wide=wide;
+    child.add(wide);layer.materials.push(m);this.resources.push(g,m);
+    m.color.copy(object.material.color);m.vertexColors=object.material.vertexColors;
+    m.opacity=object.material.opacity;m.transparent=object.material.transparent;
+   }
+   object.visible=v.width<=1;
+   if(wide){wide.visible=!object.visible;wide.material.linewidth=v.width;}
+  }
+  this.changed();
  }
  private apply(layer:Layer){layer.group.visible=layer.setting.visible;if(layer.active)this.activeStyle(layer.setting);else {if(layer.instances&&layer.instances.mesh.instanceColor){const attribute=layer.instances.mesh.instanceColor;if(layer.setting.color){const c=new T.Color(layer.setting.color);for(let i=0;i<attribute.count;i++)attribute.setXYZ(i,c.r,c.g,c.b);}else attribute.array.set(layer.instances.colors);attribute.needsUpdate=true;}for(const m of layer.materials){m.vertexColors=layer.instances?false:!layer.setting.color;m.color.set(layer.instances?'#ffffff':layer.setting.color??'#ffffff');m.opacity=layer.setting.opacity*(layer.alphaFactor??1);m.transparent=m.opacity<1;m.depthWrite=m.opacity>=1;m.needsUpdate=true;}}this.changed();}
  private row(layer:Layer,description:string){const row=document.createElement('fieldset'),label=document.createElement('label'),visible=document.createElement('input');visible.type='checkbox';visible.checked=layer.setting.visible;visible.setAttribute('aria-label','Mostrar en escena '+layer.name);visible.onchange=()=>{layer.setting.visible=visible.checked;this.apply(layer);};label.append(visible,document.createTextNode(layer.name));const info=document.createElement('small');info.textContent=description;info.style.display='block';row.append(label,info);const opacity=document.createElement('input');opacity.type='range';opacity.min='0';opacity.max='1';opacity.step='.05';opacity.value=String(layer.setting.opacity);opacity.setAttribute('aria-label','Opacidad en escena '+layer.name);opacity.oninput=()=>{layer.setting.opacity=Number(opacity.value);this.apply(layer);};const color=document.createElement('input');color.type='color';color.value=layer.setting.color??'#ffffff';color.setAttribute('aria-label','Color en escena '+layer.name);const uniform=document.createElement('input');uniform.type='checkbox';uniform.checked=!!layer.setting.color;const tint=document.createElement('label');tint.append(uniform,document.createTextNode('Color uniforme'));uniform.onchange=()=>{layer.setting.color=uniform.checked?color.value:null;this.apply(layer);};color.onchange=()=>{uniform.checked=true;layer.setting.color=color.value;this.apply(layer);};row.append(opacity,tint,color);row.dataset.sceneId=layer.id;this.panel.append(row);}

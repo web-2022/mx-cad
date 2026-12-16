@@ -1,4 +1,5 @@
-export interface ProjectEntry {id:string;file:File;companions:File[];resources:File[];state:any;visible:boolean;opacity:number;color?:string;label?:string;expanded?:boolean;}
+import {readVisual,type Visual} from './file-properties.ts';
+export interface ProjectEntry {visual?:Visual;id:string;file:File;companions:File[];resources:File[];state:any;visible:boolean;opacity:number;color?:string;label?:string;expanded?:boolean;}
 export const modelFile=(name:string)=>/\.(dwg|dxf|zip|dmwf|msr%?|ifc|glb|gltf|dm|dmx|csv|txt|tsv)$/i.test(name);
 const limit=128*1024*1024;
 export function safeState(value:unknown):any{
@@ -16,7 +17,7 @@ function originals(entries:ProjectEntry[]){
 }
 function totalSize(files:File[]){return files.reduce((sum,f)=>sum+f.size,0);}
 function manifest(version:number,files:File[],assets:unknown[],entries:ProjectEntry[],active:string|undefined,light:boolean,combined:boolean,combinedState:any,ui:any){
- return {format:'mx-cad-project',version,active,light,ui:safeState(ui),combined,combinedState:safeState(combinedState),assets,entries:entries.map(e=>({id:e.id,label:e.label??e.file.name,expanded:e.expanded??false,file:files.indexOf(e.file),companions:e.companions.map(f=>files.indexOf(f)),resources:e.resources.map(f=>files.indexOf(f)),state:safeState(e.state??null),visible:e.visible,opacity:e.opacity,color:e.color??null}))};
+ return {format:'mx-cad-project',version,active,light,ui:safeState(ui),combined,combinedState:safeState(combinedState),assets,entries:entries.map(e=>({id:e.id,visual:e.visual,label:e.label??e.file.name,expanded:e.expanded??false,file:files.indexOf(e.file),companions:e.companions.map(f=>files.indexOf(f)),resources:e.resources.map(f=>files.indexOf(f)),state:safeState(e.state??null),visible:e.visible,opacity:e.opacity,color:e.color??null}))};
 }
 export async function readProject(text:string):Promise<{entries:ProjectEntry[];active?:string;light:boolean;combined:boolean;combinedState:any;ui:any}>{
  if(text.length>192*1024*1024)throw Error('Proyecto demasiado grande.');const p=JSON.parse(text);if(p.format!=='mx-cad-project'||![1,2].includes(p.version)||!Array.isArray(p.assets)||!Array.isArray(p.entries)||p.entries.length>100||p.assets.length>1000)throw Error('Formato de proyecto incompatible.');
@@ -26,7 +27,7 @@ export async function readProject(text:string):Promise<{entries:ProjectEntry[];a
 }
 function restore(p:any,files:File[]){
  const ids=new Set<string>(),get=(n:any)=>{if(!Number.isInteger(n)||!files[n])throw Error('Referencia de archivo no válida.');return files[n];};
- const entries=p.entries.map((e:any)=>{if(typeof e.id!=='string'||e.id.length>100||ids.has(e.id)||typeof e.visible!=='boolean'||!Number.isFinite(e.opacity)||e.opacity<0||e.opacity>1||e.color!==null&&!/^#[0-9a-f]{6}$/i.test(e.color)||!Array.isArray(e.companions)||!Array.isArray(e.resources))throw Error('Entrada de proyecto no válida.');ids.add(e.id);const file=get(e.file);if(!modelFile(file.name))throw Error('Modelo de proyecto no compatible.');if(e.label!==undefined&&(typeof e.label!=='string'||e.label.length>512||/[\x00-\x1f]/.test(e.label)))throw Error('Nombre mostrado no válido.');if(e.expanded!==undefined&&typeof e.expanded!=='boolean')throw Error('Rama no válida.');return{id:e.id,label:e.label??file.name,expanded:e.expanded??false,file,companions:e.companions.map(get),resources:e.resources.map(get),state:safeState(e.state),visible:e.visible,opacity:e.opacity,color:e.color??undefined};});
+ const entries=p.entries.map((e:any)=>{if(typeof e.id!=='string'||e.id.length>100||ids.has(e.id)||typeof e.visible!=='boolean'||!Number.isFinite(e.opacity)||e.opacity<0||e.opacity>1||e.color!==null&&!/^#[0-9a-f]{6}$/i.test(e.color)||!Array.isArray(e.companions)||!Array.isArray(e.resources))throw Error('Entrada de proyecto no válida.');ids.add(e.id);const file=get(e.file);if(!modelFile(file.name))throw Error('Modelo de proyecto no compatible.');if(e.label!==undefined&&(typeof e.label!=='string'||e.label.length>512||/[\x00-\x1f]/.test(e.label)))throw Error('Nombre mostrado no válido.');if(e.expanded!==undefined&&typeof e.expanded!=='boolean')throw Error('Rama no válida.');return{id:e.id,visual:readVisual(e.visual),label:e.label??file.name,expanded:e.expanded??false,file,companions:e.companions.map(get),resources:e.resources.map(get),state:safeState(e.state),visible:e.visible,opacity:e.opacity,color:e.color??undefined};});
  if(p.active!==undefined&&!ids.has(p.active))throw Error('Archivo activo no válido.');return{entries,ui:safeState(p.ui??null),active:p.active,light:p.light===true,combined:p.combined===true,combinedState:safeState(p.combinedState??null)};
 }
 

@@ -238,3 +238,11 @@ MX CAD guarda la última sesión en el navegador. Tras abrir archivos, espera a 
 **Nuevo proyecto** borra la sesión local al confirmar. Los archivos originales se mantienen intactos. Si abres varias pestañas, una pestaña desactualizada deja de guardar para proteger la copia más reciente.
 
 El espacio disponible depende del navegador. Borrar los datos del sitio o cerrar una sesión privada puede eliminar la copia local. Usa **Guardar proyecto** para conservar un respaldo independiente o trasladarlo a otro equipo.
+
+### Propiedades geométricas
+
+Selecciona el nombre del archivo en el árbol izquierdo. Para líneas y polilíneas CAD, el grosor en píxeles se aplica al archivo completo. El valor 0 recupera el estilo de origen. Los selectores de línea y tramo permiten leer las coordenadas de los extremos, el desnivel, las longitudes, el azimut desde el norte y la pendiente en el sentido del trazado. En un tramo vertical el porcentaje queda indefinido. Los decimales solo cambian la presentación. Los arcos de polilíneas se aproximan mediante tramos rectos.
+
+Para mallas trianguladas CAD y Datamine, el área suma las caras. El volumen se obtiene mediante tetraedros orientados tras verificar que cada arista aparezca dos veces en sentidos opuestos. Las mallas abiertas o inconsistentes pueden mostrar área sin volumen. La comprobación no detecta todas las autointersecciones ni descuenta solapes entre sólidos. En mallas grandes se usan los índices originales, por lo que las costuras con vértices duplicados pueden impedir verificar el cierre. Si falta la unidad de origen se muestran u, u² y u³.
+
+En la vista 3D puedes elegir sombreado, Wireframe, alto brillo o superficie con aristas. Los ajustes de visualización quedan en el proyecto y en la sesión local. El archivo de origen se mantiene intacto.

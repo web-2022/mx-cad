@@ -44,6 +44,8 @@ let project:ProjectManager|undefined;let projectBusy=false;
 let active = false;
 let navigation:Navigation|undefined;
 let fileRevision=0;
+import {meshLook} from './mesh-look';
+const lastLook=new WeakMap<object,string>();
 let bim:BimViewer|BlockViewer|undefined;
 let bimHost:HTMLElement|undefined;
 let is3D = false;let modelSpatialFaces=false;let sourceStyleDirty=false;
@@ -133,6 +135,7 @@ function setView3D(enabled: boolean,refresh=true) {
   el('drawing-region').hidden=enabled||regions.length<2;
   if(enabled){
     const count=documentModel?view3D!.setDocument(documentModel,false):0;
+    project?.refreshVisual();
     view3D!.setDraftGeometry(solids,bounds,true);
     view3D!.preset('iso');
     updateWireInfo();
@@ -583,6 +586,28 @@ project=new ProjectManager({
      currentName='Proyecto · MSR';
      el('tab').textContent=el('context-name').textContent=currentName;
    }finally{controller=undefined;el('busy').hidden=true;controls();}
+ },
+ meshes:id=>bim?.propertyMeshes(id)??[],
+ visual:(entries,composite)=>{
+  if(bim){
+   for(const e of entries){
+    const v=e.visual;if(v&&'mixedLook' in bim)bim.mixedLook(e.id,v);if(!v?.mode&&v?.alpha===undefined&&v?.shine===undefined)continue;
+    const meshes=bim.propertyMeshes(e.id),key=JSON.stringify(v);
+    if(!meshes.length||lastLook.get(meshes[0])===key)continue;
+    for(const mesh of meshes)meshLook(mesh,v);
+    lastLook.set(meshes[0],key);
+    if('refreshMesh' in bim)bim.refreshMesh();else bim.render();
+   }
+   return;
+  }
+  const renderer=viewer.renderer as any;
+  const styles=new Map(entries.filter(e=>e.visual).map(e=>[composite?e.id:'',e.visual!]));
+  const widths=new Map([...styles].filter(([,v])=>v.width).map(([k,v])=>[k,v.width!]));
+  const key=JSON.stringify([...widths]);
+  if(renderer.fileWidths&&key!==JSON.stringify([...renderer.fileWidths])){
+   renderer.fileWidths=widths;renderer.render();
+  }
+  view3D?.applyVisual(styles);
  },
  fileAppearance:(id,color,opacity)=>{
    if(bim&&'setSourceStyle'in bim)bim.setSourceStyle(id,color,opacity);

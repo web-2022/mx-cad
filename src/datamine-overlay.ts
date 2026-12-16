@@ -45,6 +45,7 @@ export class DatamineOverlay{
  }
  dispose(){
   this.mesh.removeFromParent();
+  for(const child of this.mesh.children)(child as any).material?.dispose();
   this.mesh.geometry.dispose();
   this.mesh.material.dispose();
  }

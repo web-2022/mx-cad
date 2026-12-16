@@ -512,3 +512,10 @@ h1,h2,h3,h4,h5,h6,small,select,textarea{font-size:var(--ui-text)}
 #file-actions button{display:block;width:100%;text-align:left;border:0;background:transparent}
 #file-actions button:last-child{color:#a12929}
 #file-actions button:is(:hover,:focus-visible){background:#e7f1ff}
+
+.file-geometry{display:grid;gap:9px;padding:12px 0;border-block:1px solid #b8cbe0;margin:10px 0;font-variant-numeric:tabular-nums}
+.file-geometry label:not([hidden]){display:flex;align-items:center;justify-content:space-between;gap:6px}
+.file-geometry input[type=number]{width:72px}
+.file-geometry input[type=range]{width:45%;accent-color:#1474bd}
+.file-geometry select{max-width:60%}
+.file-geometry>div{white-space:pre-line;line-height:1.55;padding:8px;background:#718cac12;border-radius:5px;overflow-wrap:anywhere}

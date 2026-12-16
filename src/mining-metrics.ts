@@ -37,9 +37,11 @@ export function polylineSummary(points: P[], closed: boolean): PolylineSummary |
   if (!points.length) return undefined;
   let length2d = 0, length3d = 0;
   for (let i = 0; i < segmentCount(points, closed); i++) { const a = points[i], b = points[(i + 1) % points.length]; length2d += horizontalDistance(a, b); length3d += slopeDistance(a, b); }
-  const zs = points.map(zOf), start = points[0], end = closed ? points[0] : points[points.length - 1];
+  let zMin=Infinity,zMax=-Infinity;
+  for(const p of points){const z=zOf(p);zMin=Math.min(zMin,z);zMax=Math.max(zMax,z);}
+  const start = points[0], end = closed ? points[0] : points[points.length - 1];
   const dz = closed ? 0 : rise(start, end);
-  const result: PolylineSummary = {vertices: points.length, closed, length2d, length3d, zMin: Math.min(...zs), zMax: Math.max(...zs), rise: dz, start, end: points[points.length - 1]};
+  const result: PolylineSummary = {vertices: points.length, closed, length2d, length3d, zMin, zMax, rise: dz, start, end: points[points.length - 1]};
   if (!closed && length2d > EPS) result.averageSlope = {percent: dz / length2d * 100, degrees: Math.atan2(dz, length2d) * 180 / Math.PI};
   if (closed && points.length > 2) { result.area = planArea(points); result.perimeter = length2d; }
   return result;
