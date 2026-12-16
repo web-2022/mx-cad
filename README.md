@@ -155,13 +155,13 @@ confirmados. Guarde `.mxproject` para continuar trabajando en otra sesión.
 
 ### Archivos RAR
 
-**Cargar archivos** admite RAR con modelos o planos compatibles. La extracción se ejecuta en el equipo mediante WebAssembly. Se admiten hasta 512 MiB por archivo comprimido y por contenido compatible extraído (768 MiB si solo se extrae un DXF o DM). Los RAR cifrados o de varios volúmenes se deben extraer primero.
+**Cargar archivos** admite RAR con modelos o planos compatibles. La extracción se ejecuta en el equipo mediante WebAssembly. Se admiten hasta 512 MiB por RAR comprimido, 768 MiB por entrada y 1500 MiB de contenido compatible extraído en total. Los RAR cifrados o de varios volúmenes se deben extraer primero.
 
 ### Modelos DM grandes
 
 Abre el `.dm` extraído directamente en **Cargar archivos**. A partir de 128 MiB, MX CAD abre automáticamente la vista general del archivo completo y lee el DM local por páginas. Usa **Ver sector cargado** si quieres consultar los registros en orden. Usa **Anterior**, **Siguiente** o **Ir al registro** para navegar por el orden del archivo, o **Buscar por coordenadas XYZ** para cargar centros de bloques dentro de un rango en coordenadas de mundo. La búsqueda puede recorrer el archivo completo y se puede cancelar. Si el rango supera la capacidad de un sector, **Siguiente** continúa la búsqueda.
 
-Los filtros, estadísticas y exportaciones CSV se aplican al sector cargado. Los DM grandes se consultan individualmente. El proyecto completo admite hasta 2 GiB de originales. Se admite el mismo formato DM heredado de 32 o 64 bits que utiliza el lector ordinario.
+Los filtros, estadísticas y exportaciones CSV se aplican al sector cargado. Los DM grandes adicionales se superponen mediante sus vistas generales. Para explorar sus sectores, haz doble clic sobre el archivo. El proyecto completo admite hasta 2 GiB de originales. Se admite el mismo formato DM heredado de 32 o 64 bits que utiliza el lector ordinario.
 
 En **Vista general**, el visor recorre el DM completo y muestra hasta 12.000 grupos de bloques. Los colores indican la cantidad por grupo y las cajas muestran su extensión aproximada. Haz doble clic en un grupo para abrir sus bloques originales. Si hay más de un sector de detalle, usa **Siguiente**. Los filtros por atributos, las propiedades individuales y el CSV están disponibles en el detalle.
 
@@ -213,15 +213,15 @@ individualmente: no se convierten sus geometrías silenciosamente.
 
 ### Mallas Datamine (.pt + .tr)
 
-En **Abrir**, elige un ZIP que contenga un único par binario (por ejemplo, `minapt.dm` y `minatr.dm`, hasta 1500 MiB descomprimidos) o selecciona los dos archivos DM sueltos. También puedes seleccionar juntos los dos archivos con el mismo nombre base (por ejemplo, `mina.pt` y `mina.tr`) o arrástralos juntos al visor. Puedes incluir varios pares. El archivo de puntos debe contener PID, XP, YP y ZP. El de triángulos debe contener PID1, PID2 y PID3. Se admite DM clásico con firma de 32 o 64 bits y texto simple con encabezados y separadores de coma, punto y coma, tabulación o espacios. Usa punto decimal.
+En **Abrir**, elige un ZIP con uno o varios pares (por ejemplo, `minapt.dm` y `minatr.dm`, hasta 1500 MiB descomprimidos) o selecciona los dos archivos DM sueltos. También puedes seleccionar juntos los dos archivos con el mismo nombre base (por ejemplo, `mina.pt` y `mina.tr`) o arrástralos juntos al visor. Puedes incluir varios pares. El archivo de puntos debe contener PID, XP, YP y ZP. El de triángulos debe contener PID1, PID2 y PID3. Se admite DM clásico con firma de 32 o 64 bits y texto simple con encabezados y separadores de coma, punto y coma, tabulación o espacios. Usa punto decimal.
 
-Los ZIP y pares binarios pt.dm/tr.dm se leen en un proceso de trabajo como malla indexada en vista individual. Los pares .pt/.tr binarios de más de 32 MiB usan la misma vista. Para los demás pares, MX CAD genera en memoria un DXF de caras 3D. Se conservan las coordenadas y el orden de los vértices. Sirve para superficies abiertas y envolventes de sólidos. No comprueba el cierre, no crea sólidos volumétricos ni transfiere atributos. Conserva los originales. Las mallas grandes pueden requerir bastante memoria.
+Los pares binarios pt.dm/tr.dm se leen en un proceso de trabajo como mallas indexadas. Los pares .pt/.tr binarios de más de 32 MiB usan la misma vista. Para los demás pares, MX CAD genera en memoria un DXF de caras 3D. Se conservan las coordenadas y el orden de los vértices. Sirve para superficies abiertas y envolventes de sólidos. No comprueba el cierre, no crea sólidos volumétricos ni transfiere atributos. Conserva los originales. Las mallas grandes pueden requerir bastante memoria.
 
 ### Topografía y bloques Datamine en una misma vista
 
-En un proyecto vacío carga un modelo de bloques DM (suelto o en RAR) y una topografía indexada (ZIP con un par binario o el par pt.dm/tr.dm). Puedes añadirlos juntos o en cualquier orden. La vista conjunta admite estos dos archivos de proyecto. Comprueba que ambos usen el mismo sistema de coordenadas y unidades. MX CAD los superpone sin reproyección ni cambio de escala.
+En **Cargar archivos** selecciona tus modelos de bloques y las mallas, juntos o en varias cargas. También puedes abrir un ZIP con varios pares y modelos DM. Mantén juntos los dos archivos de cada par. Los archivos deben compartir coordenadas y unidades. MX CAD conserva las coordenadas de origen sin reproyección automática.
 
-En Archivos activa u oculta cada capa. Selecciona la topografía para modificar su color y opacidad (55 % al inicio), o el modelo para consultar sus sectores. La vista general agrupa los bloques de modelos grandes. Haz doble clic en un grupo para consultar los registros originales. Usa **Ajustar toda la escena** para volver a encuadrar ambos archivos.
+Usa las casillas de **Archivos** para ocultar y mostrar cada modelo. Con clic derecho puedes ajustar la vista al archivo o quitarlo. Para cambiar color, brillo o transparencia, selecciona la malla. Los modelos DM grandes se muestran agrupados en la vista general. El primero de ellos queda activo para explorar sectores. Para examinar otro, haz doble clic en su nombre y después elige **Volver a la escena del proyecto**. La capacidad depende de la memoria del navegador y de la GPU.
 
 ### Menú Modelo de bloques
 

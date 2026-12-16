@@ -1,4 +1,6 @@
-import {msrScene,type NativeModel} from './msr-scene';
+import {wireFile} from './datamine-overlay';
+import {largeDm} from './datamine-sectors';
+import {msrScene,msrTint,type NativeModel} from './msr-scene';
 import {expandArchives} from './project-rar';
 import {importSurface} from './dxf-surface-import';
 import {rebaseOrbitPivot} from './orbit-camera';
@@ -333,14 +335,14 @@ const selectFile = () => { if (!controller) input.click(); };
 el('open').onclick = selectFile;
 async function openFiles(files:File[]){
  if(controller||projectBusy)return;
- if(files.some(f=>/\.rar$/i.test(f.name))){
+ if(files.some(f=>/\.(rar|zip)$/i.test(f.name))){
   const operation=new AbortController();
   controller=operation;
-  el('busy').hidden=false;el('progress-text').textContent='Extrayendo RAR en el equipo…';controls();
+  el('busy').hidden=false;el('progress-text').textContent='Leyendo archivo comprimido en el equipo…';controls();
   try{
    files=await expandArchives(files,operation);
   }catch(error){
-   notice(operation.signal.aborted?'Apertura cancelada.':`No se pudo abrir el RAR. ${error instanceof Error?error.message:''}`,!operation.signal.aborted);
+   notice(operation.signal.aborted?'Apertura cancelada.':`No se pudo abrir el ${files.every(f=>/\.rar$/i.test(f.name))?'RAR':'archivo comprimido'}. ${error instanceof Error?error.message:''}`,!operation.signal.aborted);
    return;
   }finally{controller=undefined;el('busy').hidden=true;controls();}
  }
@@ -559,21 +561,51 @@ window.addEventListener('pointerdown',e=>{if(viewport.contains(e.target as Node)
 el('clear').onclick=()=>void project?.newProject();
 project=new ProjectManager({
  locked:busy=>{projectBusy=busy;controls();},
- jointDatamine:async terrain=>{
-   if(!bim||!('attachTerrain' in bim))throw Error('Abre el modelo de bloques para combinarlo con la topografía.');
-   const operation=new AbortController();
+ jointDatamine:async (entries,docs,models)=>{
+   if(!bim||!('attachLayers' in bim))throw Error('Abre el modelo de bloques para combinar la escena.');
+   const view=bim,operation=new AbortController(),layers:import('./scene-layer').SceneLayer[]=[];
    controller=operation;el('busy').hidden=false;controls();
-   const progress=(n:number)=>el('progress-text').textContent='Superponiendo topografía Datamine… '+n+' %';
-   progress(0);
+   let faces=0,grouped=0;
+   const failed:string[]=[];
    try{
-     const surface=await importSurface(terrain.file,operation.signal,progress);
-     if(!surface)throw Error('Topografía vacía.');
-     bim.attachTerrain(terrain,surface);
-     el('mode-badge').textContent='DATAMINE · 3D';
-     el('tab').textContent=el('context-name').textContent='Topografía y bloques';
-     el('status').textContent=surface.report.triangles.toLocaleString()+' triángulos · Modelo de bloques';
-     notice('Topografía y bloques en coordenadas originales. Selecciona la topografía en Archivos para ajustar su opacidad.');
-   }finally{controller=undefined;el('busy').hidden=true;controls();}
+    for(const [i,e] of entries.entries()){
+     const name=e.label??e.file.name;
+     const progress=(message:string)=>el('progress-text').textContent=(i+1)+' / '+entries.length+' · '+name+' · '+message;
+     progress('Preparando geometría…');
+     const layer=view.createLayer(e,i?msrTint(i-1):'#779bc2');
+     try{
+      if(operation.signal.aborted)throw new DOMException('Cancelado','AbortError');
+      if(wireFile(e.file)||(!docs.has(e.id)&&/\.dxf$/i.test(e.file.name))){
+       const surface=await importSurface(e.file,operation.signal,n=>progress(n+' %'));
+       if(!surface)throw Error('Malla vacía');
+       layer.native(surface.result);faces+=surface.report.triangles;
+      }else if(largeDm(e.file)){
+       await view.loadOverviewLayer(layer,operation.signal,progress);grouped++;
+      }else if(models.has(e.id))layer.blocks(models.get(e.id)!);
+      else if(docs.has(e.id)){
+       const {prepareCadOverlay}=await import('./mixed-cad');
+       const data=prepareCadOverlay(docs.get(e.id)!);layer.cad(data);faces+=data.faces.length/9;
+      }else if(/\.msr%?$/i.test(e.file.name)){
+       const {native,report}=await importMsr(e.file,operation.signal,true);
+       if(!native)throw Error('Sin geometría nativa');
+       layer.native(native);faces+=report.triangles;
+      }
+      if(layer.bounds().isEmpty())throw Error('Sin geometría visible');
+      layers.push(layer);
+     }catch(error){
+      layer.dispose();
+      if(operation.signal.aborted)throw error;
+      failed.push(name+' · '+String(error));
+     }
+    }
+    if(!layers.length)throw Error(failed.join(' — '));
+    view.attachLayers(layers);
+    el('mode-badge').textContent='DATAMINE · 3D';
+    el('tab').textContent=el('context-name').textContent='Proyecto · Datamine';
+    el('status').textContent=faces.toLocaleString()+' triángulos · '+(layers.length+1)+' archivos';
+    notice(failed.length?'No se pudieron representar — '+failed.join(' — '):'Archivos en coordenadas originales.'+(grouped?' Los DM grandes adicionales se muestran agrupados. Doble clic para consultar sus sectores.':''),!!failed.length);
+   }catch(error){for(const layer of layers)layer.dispose();throw error;}
+   finally{controller=undefined;el('busy').hidden=true;controls();}
  },
  jointMsr:async entries=>{
    const operation=new AbortController();
@@ -583,7 +615,7 @@ project=new ProjectManager({
      const revision=fileRevision;
      await openBim(entries[0].file,[],undefined,native);
      if(revision===fileRevision)throw Error('No se pudo abrir la escena MSR.');
-     currentName='Proyecto · MSR';
+     currentName=entries.some(e=>wireFile(e.file))?'Proyecto · Datamine':'Proyecto · MSR';
      el('tab').textContent=el('context-name').textContent=currentName;
    }finally{controller=undefined;el('busy').hidden=true;controls();}
  },

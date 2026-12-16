@@ -2,7 +2,7 @@
 import {createExtractorFromData} from 'node-unrar-js/esm/index.esm.js';
 import wasmUrl from 'node-unrar-js/esm/js/unrar.wasm?url';
 
-const maxBytes=512*1024*1024;
+const maxBytes=1500*1024*1024;
 const supported=/\.(?:mxproject|dwg|dxf|msr%?|ifc|glb|gltf|bin|pt|tr|dm|dmx|csv|txt|tsv|png|jpe?g|webp|bmp|shx|ttf|otf|ctb|stb)$/i;
 
 self.onmessage=async ({data}:MessageEvent<File>)=>{
@@ -12,17 +12,20 @@ self.onmessage=async ({data}:MessageEvent<File>)=>{
   const extractor=await createExtractorFromData({data:await data.arrayBuffer(),wasmBinary:await response.arrayBuffer()});
   const {arcHeader,fileHeaders}=extractor.getFileList();
   if(arcHeader.flags.volume)throw Error('Extrae primero el RAR dividido en volúmenes.');
-  let total=0,count=0;
+  let total=0,count=0,regular=0;
   const names=new Set<string>();
   for(const header of fileHeaders){
    if(++count>10000)throw Error('El RAR contiene demasiadas entradas.');
-   if(header.flags.directory||!supported.test(header.name))continue;
+   if(header.flags.directory)continue;
+   regular++;
+   if(!supported.test(header.name))continue;
    if(header.flags.encrypted)throw Error('Extrae primero los archivos protegidos con contraseña.');
    total+=header.unpSize;
-   if(!Number.isSafeInteger(header.unpSize)||header.unpSize<0||total>(names.size===0&&/\.(dxf|dm)$/i.test(header.name)?768*1024*1024:maxBytes))throw Error('El contenido compatible excede 512 MiB descomprimidos (768 MiB para un único DXF o DM).');
+   if(!Number.isSafeInteger(header.unpSize)||header.unpSize<0||total>maxBytes||header.unpSize>768*1024**2)throw Error('La extracción del RAR supera la memoria disponible para el lector. Abre los archivos descomprimidos.');
    if(names.has(header.name))throw Error('El RAR contiene entradas repetidas. Extrae los archivos antes de cargarlos.');
    names.add(header.name);
   }
+  if(!regular)throw Error('El RAR está vacío. Solo contiene carpetas, sin archivos.');
   if(!names.size)throw Error('El RAR no contiene formatos compatibles con MX CAD.');
   const files:File[]=[];
   for(const {fileHeader,extraction} of extractor.extract({files:header=>names.has(header.name)}).files){

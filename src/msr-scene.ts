@@ -1,3 +1,5 @@
+import {importSurface} from './dxf-surface-import';
+import {wireFile} from './datamine-overlay';
 import type {MsrResult} from './msr';
 import {importMsr,type MsrReport} from './msr-import';
 import type {ProjectEntry} from './project-data';
@@ -20,13 +22,15 @@ export async function msrScene(entries:ProjectEntry[],signal:AbortSignal,progres
  let bytes=0;
  for(const entry of entries){
   const name=entry.label??entry.file.name;
-  progress('Combinando MSR · '+(parts.length+1)+' / '+entries.length+' · '+name);
-  const {native,report:r}=await importMsr(entry.file,signal,true);
+  progress('Combinando mallas · '+(parts.length+1)+' / '+entries.length+' · '+name);
+  const surface=wireFile(entry.file)?await importSurface(entry.file,signal,n=>progress(name+' · '+n+' %')):undefined;
+  const {native,report:r}=surface?{native:surface.result,report:surface.report}:await importMsr(entry.file,signal,true);
+  if(surface)report.datamine=true;
   if(!native)throw Error('Sin geometría nativa — '+name);
   for(const key of ['meshes','vertices','triangles','curves','closedCurves','records'] as const)report[key]+=r[key];
   report.markers=(report.markers??0)+(r.markers??0);
   bytes+=entry.file.size;
-  checkSurfaceBudget(report.vertices,report.triangles,bytes);
+  if(!surface)checkSurfaceBudget(report.vertices,report.triangles,bytes);
   for(let i=0;i<3;i++){
    min[i]=Math.min(min[i],r.bounds.min[i]);
    max[i]=Math.max(max[i],r.bounds.max[i]);
