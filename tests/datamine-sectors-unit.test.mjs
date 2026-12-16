@@ -147,3 +147,18 @@ test('la geometría secundaria conserva bloques, rotación y medidas al cruzar l
  assert.deepEqual(geometry.sizes,direct.sizes);
  assert.deepEqual(geometry.basis,Array.from(direct.basis));
 });
+
+test('la escena conserva filtro y colores del modelo secundario entre lotes',async()=>{
+ const {readDmGeometry}=await import('../src/datamine-sectors.ts');
+ const {readDatamine}=await import('../src/datamine-reader.ts');
+ const {config,defaultLegend}=await import('../src/block-data.ts');
+ const file=new Blob([makeDm({rows:60001})]);
+ const original=readDatamine(await file.arrayBuffer());
+ const legend={...defaultLegend(original,'AU'),mode:'uniform',color:'#ff8800'};
+ const filter={join:'AND',children:[{field:'AU',op:'>=',value:50001}]};
+ const geometry=await readDmGeometry(file,{config:config([legend],filter,original),active:0});
+ assert.equal(geometry.total,60001);
+ assert.equal(geometry.count,10001);
+ assert.equal(geometry.positions[0],original.positions[150000]);
+ assert.equal(geometry.colors[10000],0xff8800);
+});

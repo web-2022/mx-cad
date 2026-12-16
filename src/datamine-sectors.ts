@@ -1,5 +1,5 @@
 import {FieldStatistics} from "./block-statistics.ts";
-import {column,compileFilter,validateFilter,value,type Filter,type Condition} from './block-data.ts';
+import {colorizer,readConfig,column,compileFilter,validateFilter,value,type Filter,type Condition} from './block-data.ts';
 import {datamineHeader,readDatamine} from './datamine-reader.ts';
 
 export const largeDmBytes=128*1024*1024;
@@ -178,19 +178,38 @@ export async function dmStatistics(file:Blob,field:string,filter?:Filter,progres
 }
 
 // Decode only geometry for secondary files, in page-aligned batches.
-export async function readDmGeometry(file:Blob){
+export async function readDmGeometry(file:Blob,state?:any){
  const {count,page,perPage,dataStart,read,allocate,parse}=await openDmPages(file);
  const pages=Math.ceil(count/perPage),step=Math.max(1,Math.floor(4*1024**2/page));
  const positions=new Float64Array(3*count),sizes=new Float64Array(3*count);
- let basis:number[]=[];
+ const themed=!!state?.config&&!state.dmSector;
+ const colors=themed?new Uint32Array(count):undefined;
+ const hidden=new Set(state?.hidden??[]);
+ let basis:number[]=[],used=0;
  for(let start=0;start<pages;start+=step){
   const end=Math.min(start+step,pages),rows=Math.min((end-start)*perPage,count-start*perPage);
   const data=allocate(rows);
   data.set(new Uint8Array(await read(start,end)),dataStart);
-  const batch=parse(data,rows,true);
+  const batch=parse(data,rows,!themed);
   basis=Array.from(batch.basis);
-  positions.set(batch.positions,3*start*perPage);
-  sizes.set(batch.sizes,3*start*perPage);
+  if(!themed){
+   positions.set(batch.positions,3*used);sizes.set(batch.sizes,3*used);used+=rows;
+   continue;
+  }
+  const cfg=readConfig(batch,state.config);
+  for(const [key,numeric] of Object.entries(cfg.fieldTypes??{}))column(batch,key).numeric=numeric;
+  const matches=compileFilter(batch,cfg.filter);
+  const paint=colorizer(batch,cfg.legends[state.active]??cfg.legends[0]);
+  const ranges=Object.entries<[number,number]>(state.spatial??{});
+  for(let i=0;i<rows;i++){
+   const row=start*perPage+i;
+   if(!matches(i)||hidden.has(row)||(state.isolate!=null&&state.isolate!==row))continue;
+   if(ranges.some(([axis,r])=>{const x=batch.positions[i*3+'xyz'.indexOf(axis)];return x<r[0]||x>r[1];}))continue;
+   for(let a=0;a<3;a++){
+    positions[used*3+a]=batch.positions[i*3+a];sizes[used*3+a]=batch.sizes[i*3+a];
+   }
+   colors![used++]=parseInt(paint(i).slice(1),16);
+  }
  }
- return {positions,sizes,count,basis};
+ return {positions,sizes,count:used,total:count,basis,colors};
 }

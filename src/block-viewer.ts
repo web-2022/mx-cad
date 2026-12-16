@@ -682,7 +682,10 @@ export class BlockViewer{
  background(light:boolean){this.scene.background=new T.Color(light?'#f4f5f7':'#111d31');this.request();}
  resize(){const w=Math.max(this.stage.clientWidth,1),h=Math.max(this.stage.clientHeight,1),half=(this.camera.top-this.camera.bottom)*w/h/2;this.camera.left=-half;this.camera.right=half;this.camera.updateProjectionMatrix();this.renderer.setSize(w,h);this.request();}
  private request(){if(!this.frame)this.frame=requestAnimationFrame(()=>{this.frame=0;this.render();});}
- render(){const start=performance.now();this.renderer.render(this.scene,this.camera);this.orbitNavigation?.draw();this.metrics.drawSubmitMs=performance.now()-start;const q=this.camera.quaternion.clone().invert(),axes:any={};for(const [name,p]of [['x',[1,0,0]],['y',[0,1,0]],['z',[0,0,1]]] as const){const a=new T.Vector3(...p).applyQuaternion(q);axes[name]={x:a.x,y:a.y};}document.getElementById('viewport')?.dispatchEvent(new CustomEvent('mx:axes',{detail:axes}));}
+ render(){const start=performance.now();
+  const pixels=this.stage.clientHeight*this.camera.zoom/(this.camera.top-this.camera.bottom);
+  for(const layer of this.layers.values())layer.detail(pixels);
+  this.renderer.render(this.scene,this.camera);this.orbitNavigation?.draw();this.metrics.drawSubmitMs=performance.now()-start;const q=this.camera.quaternion.clone().invert(),axes:any={};for(const [name,p]of [['x',[1,0,0]],['y',[0,1,0]],['z',[0,0,1]]] as const){const a=new T.Vector3(...p).applyQuaternion(q);axes[name]={x:a.x,y:a.y};}document.getElementById('viewport')?.dispatchEvent(new CustomEvent('mx:axes',{detail:axes}));}
  png(legend=true){this.render();const out=document.createElement('canvas');out.width=this.canvas.width;out.height=this.canvas.height;const ctx=out.getContext('2d')!;ctx.drawImage(this.canvas,0,0);if(legend&&!this.overviewActive){const rows=this.legendRows(),l=this.legends[this.active],scale=out.width/this.stage.clientWidth;ctx.save();ctx.scale(scale,scale);const x=12,y=16,w=Math.min(320,this.stage.clientWidth-24),height=Math.min((rows.length+3)*20,this.stage.clientHeight-32),limit=Math.max(0,Math.floor(height/20)-3);ctx.fillStyle='#18253a';ctx.fillRect(x,y,w,height);ctx.font='11px sans-serif';ctx.fillStyle='white';ctx.fillText(l.name+' · '+l.field+' '+l.units,x+8,y+16,w-16);rows.slice(0,limit).forEach((r,i)=>{ctx.fillStyle=r.color;ctx.fillRect(x+8,y+26+i*20,12,12);ctx.fillStyle='white';ctx.fillText(r.label,x+28,y+37+i*20,w-36);});ctx.fillText(rows.length>limit?`Leyenda parcial: ${limit}/${rows.length}; consulta JSON.`:'Límites fijos · modelo completo',x+8,y+height-8,w-16);ctx.restore();}const a=document.createElement('a');a.href=out.toDataURL('image/png');a.download=this.name+'.png';a.click();}
  sceneBlockCount(){
   let n=this.sector?.total??this.model.count;
@@ -693,7 +696,10 @@ export class BlockViewer{
  private clearLayers(){for(const layer of this.layers.values())layer.dispose();this.layers.clear();}
  createLayer(entry:ProjectEntry,tint:string){return new SceneLayer(entry,this.localOrigin,tint);}
  async loadOverviewLayer(layer:SceneLayer,signal:AbortSignal,progress:(s:string)=>void){
-  layer.overview(await this.readOverview(layer.entry.file,{},signal,progress));
+  const state=layer.entry.state?.block;
+  const request=state?.overview?.query??(state?.config?{filter:JSON.parse(state.config).filter}:{});
+  const data=await this.readOverview(layer.entry.file,request,signal,progress);
+  if(!signal.aborted)layer.overview(data);
  }
  attachLayers(layers:SceneLayer[]){
   this.clearLayers();
@@ -712,7 +718,12 @@ export class BlockViewer{
  }
  setFileVisible(visible:boolean,id?:string){
   const layer=id&&this.layers.get(id);
-  if(layer){layer.group.visible=visible;this.request();return;}
+  if(layer){
+   void layer.show(visible).then(()=>this.request()).catch(error=>{
+    if(error?.name!=='AbortError')this.status.textContent='No se pudo mostrar '+layer.entry.file.name+' · '+String(error);
+   });
+   this.request();return;
+  }
   this.fileVisible=visible;this.mesh.visible=visible&&!this.overviewActive;if(this.overview)this.overview.mesh.visible=visible&&this.overviewActive;if(!visible)this.escape();this.request();}
  setCadLayer(id:string,name:string,visible:boolean){this.mixed?.setCadLayer(id,name,visible);}
  mountTools(target:HTMLElement){target.replaceChildren(this.panel);}

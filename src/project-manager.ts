@@ -78,8 +78,9 @@ export class ProjectManager {
         const sources=this.entries.filter(e=>!/\.(ifc|glb|gltf)$/i.test(e.file.name));
         return sources.length>1&&sources.every(e=>/\.msr%?$/i.test(e.file.name))&&sources.some(e=>this.infos.get(e.id)?.msr?.indexed);
     }
+    private renderGroup?:{others:ProjectEntry[]};
     private msrColor(e:ProjectEntry){
-        const others=this.composite?datamineScene(this.entries)?.others:undefined;
+        const others=this.composite?this.renderGroup?.others:undefined;
         const ordinal=others?.indexOf(e)??-1;
         if(ordinal>=0)return ordinal?msrTint(ordinal-1):'#779bc2';
         if(this.composite&&this.entries.every(x=>wireFile(x.file)))return msrTint(this.entries.indexOf(e));
@@ -227,10 +228,6 @@ export class ProjectManager {
         }
         const pairedBackup=(f:File)=>/\.msr%$/i.test(f.name)&&files.some(p=>p.name.toLowerCase()===f.name.slice(0,-1).toLowerCase());
         const models = files.filter(f => modelFile(f.name)&&!pairedBackup(f));
-        if (this.entries.length + models.length > 100) {
-            this.adapter.notice('Un proyecto admite hasta 100 modelos.', true);
-            return;
-        }
         if(files.some(pairedBackup))this.adapter.notice('El .msr% homónimo se conserva como acompañante: se abre el .msr principal, sin duplicar versiones.');
         if (!models.length) {
             this.adapter.notice('Selecciona archivos DWG, DXF, MSR (superficies triangulares), IFC, GLB/glTF o modelos de bloques compatibles.', true);
@@ -238,13 +235,14 @@ export class ProjectManager {
         }
         this.busy = true;
         this.snapshot();
+        const companions=files.filter(f=>!modelFile(f.name));
         const previousIDs = new Set(this.entries.map(e => e.id)), captured = this.adapter.capture().state, previousScene = this.composite ? structuredClone(this.compositeState) : captured?.worldOrigin ? structuredClone(captured) : undefined, previousActive = this.active;
         try {
             const added:ProjectEntry[]=[];
             const incoming=[...this.entries,...models.map(file=>({file}))];
             const pair=datamineScene(incoming);
             for (const file of models) {
-                const e: ProjectEntry = { id: crypto.randomUUID(), file, companions: files.filter(f => !modelFile(f.name)||(pairedBackup(f)&&f.name.slice(0,-1).toLowerCase()===file.name.toLowerCase())), resources: [], state: null, visible: true, opacity: 1 };
+                const e: ProjectEntry = { id: crypto.randomUUID(), file, companions: /\.msr$/i.test(file.name)?[...companions,...files.filter(f=>pairedBackup(f)&&f.name.slice(0,-1).toLowerCase()===file.name.toLowerCase())]:companions, resources: [], state: null, visible: true, opacity: 1 };
                 e.expanded=previousIDs.size===0&&models.length===1&&/\.(dwg|dxf|msr%?)$/i.test(e.file.name);this.entries.push(e);
                 if(wireFile(file)){
                     e.opacity=.55;
@@ -365,7 +363,7 @@ export class ProjectManager {
     async combine(force = false, activeID?: string, preserve?: any) {
         if (this.busy && !force)
             return;
-        const pair=datamineScene(this.entries);
+        let pair=datamineScene(this.entries);
         if (!pair&&this.entries.some(e=>largeDm(e.file))) {
             this.adapter.notice('Los archivos DM grandes se consultan individualmente por sectores.',true);
             return false;
@@ -379,16 +377,23 @@ export class ProjectManager {
                 this.composite=true;this.active=undefined;
                 this.selected=this.entries[0].id;this.snapshot();return true;
             }
+            if(pair&&activeID&&pair.others.some(e=>e.id===activeID&&/\.dm$/i.test(e.file.name))){
+                const target=this.entries.find(e=>e.id===activeID)!;
+                if(!await this.activate(target))return false;
+                for(const e of this.entries)e.dmPrimary=e===target||undefined;
+                pair=datamineScene(this.entries)!;
+            }
             if(pair){
                 for(const item of pair.others){
                     if(wireFile(item.file)||/\.dm$/i.test(item.file.name)||this.docs.has(item.id)||this.models.has(item.id)||this.infos.get(item.id)?.msr?.indexed)continue;
                     if(!await this.activate(item))throw Error('No se pudo leer '+item.file.name);
                 }
                 if(this.active!==pair.blocks.id&&!await this.activate(pair.blocks))return false;
+                for(const e of pair.others)if(/\.dm$/i.test(e.file.name))this.models.delete(e.id);
                 await this.adapter.jointDatamine(pair.others,this.docs,this.models);
                 this.composite=true;
                 this.active=undefined;
-                this.selected=pair.others[0].id;
+                this.selected=activeID===pair.blocks.id?activeID:pair.others[0].id;
                 this.snapshot();
                 return true;
             }
@@ -798,6 +803,7 @@ export class ProjectManager {
         this.adapter.visual(this.entries.filter(e=>this.composite||e.id===this.active),this.composite);
     }
     render(rebuildTree = true) {
+        this.renderGroup=this.composite?datamineScene(this.entries):undefined;
         this.updateUnitWarning();
         const host = document.getElementById('project-tree')!;
         const layerEditor=document.getElementById('cad-edit-tools')!;
@@ -992,7 +998,7 @@ export class ProjectManager {
                 limits.textContent = text;
                 panel.append(limits);
             }
-            if (pair&&(model||/\.dm$/i.test(e.file.name))&&pair.blocks!==e)panel.append(button('Consultar modelo',()=>void this.select(e.id)));
+            if (pair&&(model||/\.dm$/i.test(e.file.name))&&pair.blocks!==e)panel.append(button('Activar para filtros, leyenda y estadística',()=>this.changeActiveBlock(e.id)));
             if (!pair && model && this.composite && e.id !== scene?.mixed?.active)
                 panel.append(button('Editar filtros, leyendas y cortes', () => this.changeActiveBlock(e.id)));
             if (scene?.mixed?.settings[e.id] || this.composite && (doc||meshes.length||pair?.others.includes(e)||this.nativeScene&&/\.msr%?$/i.test(e.file.name))) {
@@ -1033,7 +1039,7 @@ export class ProjectManager {
         if(this.linked)saveButton.textContent='Guardar vinculado'+(this.saveDestination||this.downloadName?'':'…');
         const alt=document.getElementById('save-alternate') as HTMLButtonElement;
         alt.textContent=this.linked?'Guardar como completo…':'Guardar como vinculado…';
-        alt.title=this.linked?'Incluir los originales hasta 2 GiB':'Guardar solo referencias y ajustes. Al abrir se piden los originales.';
+        alt.title=this.linked?'Incluir los archivos originales':'Guardar solo referencias y ajustes. Al abrir se piden los originales.';
         alt.disabled=this.busy||!this.hasContent||(!this.linked&&!this.entries.length);
         saveButton.title = this.saveDestination ? 'Actualizar ' + this.saveDestination.name : this.downloadName ? 'Descargar una copia con el nombre ' + this.downloadName : 'Elegir dónde guardar el proyecto';
         this.adapter.locked?.(this.busy);

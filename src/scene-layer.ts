@@ -6,6 +6,24 @@ import type {MsrResult} from './msr';
 import type {CadOverlay} from './mixed-cad';
 
 // Keep the original coordinates in doubles. GPU coordinates stay local to each file.
+type Geometry=Awaited<ReturnType<typeof readDmGeometry>>;
+// One decoder per sequential import. Terminate on cancellation or failure.
+export class GeometryReader{
+ private worker?:Worker;
+ close(){this.worker?.terminate();this.worker=undefined;}
+ read(entry:ProjectEntry,signal:AbortSignal){
+  return new Promise<Geometry>((resolve,reject)=>{
+   const worker=this.worker??=new Worker(new URL('./dm-geometry.worker.ts',import.meta.url),{type:'module'});
+   const stop=()=>{signal.removeEventListener('abort',abort);worker.onmessage=null;worker.onerror=null;};
+   const abort=()=>{stop();this.close();reject(new DOMException('Cancelado','AbortError'));};
+   if(signal.aborted)return abort();
+   signal.addEventListener('abort',abort,{once:true});
+   worker.onerror=()=>{stop();this.close();reject(Error('No se pudo leer la geometría DM.'));};
+   worker.onmessage=({data})=>{stop();if(data.error)reject(Error(data.error));else resolve(data.model);};
+   worker.postMessage({file:entry.file,state:entry.state?.block});
+  });
+ }
+}
 export class SceneLayer {
  blockCount=0;
  readonly group=new T.Group();
@@ -42,21 +60,61 @@ export class SceneLayer {
   if(data.faces.length)this.surface(data.faces);
   if(data.lines.length)this.group.add(new T.LineSegments(this.geometry(data.lines),new T.LineBasicMaterial()));
  }
- async dm(signal:AbortSignal){
-  const model=await new Promise<Awaited<ReturnType<typeof readDmGeometry>>>((resolve,reject)=>{
-   const worker=new Worker(new URL('./dm-geometry.worker.ts',import.meta.url),{type:'module'});
-   const stop=()=>{worker.terminate();signal.removeEventListener('abort',abort);};
-   const abort=()=>{stop();reject(new DOMException('Cancelado','AbortError'));};
-   if(signal.aborted)return abort();
-   signal.addEventListener('abort',abort,{once:true});
-   worker.onerror=()=>{stop();reject(Error('No se pudo leer la geometría DM.'));};
-   worker.onmessage=({data})=>{stop();if(data.error)reject(Error(data.error));else resolve(data.model);};
-   worker.postMessage(this.entry.file);
-  });
-  this.blocks(model);
+ private reload?: (signal:AbortSignal)=>Promise<void>;
+ private pending?:AbortController;
+ private dots?:any;
+ private cubes?:any;
+ private typicalSize=0;
+ private colored=false;
+ grouped=false;
+ private refund?:()=>void;
+ async dm(signal:AbortSignal,reader:GeometryReader,budget:{remaining:number},overview:(signal:AbortSignal,initial:boolean)=>Promise<void>){
+  // Include matrix, point representation, optional colors and upload overhead.
+  const bytes=this.blockCount*104;
+  const load=async(signal:AbortSignal,initial=false)=>{
+   this.grouped=bytes>budget.remaining;
+   if(this.grouped){
+    this.box.makeEmpty();this.colored=false;
+    await overview(signal,initial);
+    return;
+   }
+   budget.remaining-=bytes;
+   this.refund=()=>{budget.remaining+=bytes;};
+   const decoder=initial?reader:new GeometryReader();
+   try{
+    const model=await decoder.read(this.entry,signal);
+    if(!signal.aborted)this.blocks(model);
+   }catch(error){
+    if(!signal.aborted)this.release();
+    throw error;
+   }finally{if(!initial)decoder.close();}
+  };
+  this.reload=load;
+  if(this.entry.visible)await load(signal,true);
  }
- blocks(model:{positions:Float64Array;sizes:Float64Array;count:number;basis:ArrayLike<number>}){
-  this.blockCount=model.count;
+ async show(visible:boolean){
+  this.group.visible=visible;
+  if(!this.reload)return;
+  this.pending?.abort();
+  if(!visible){this.release();return;}
+  if(this.group.children.length||this.refund)return;
+  const op=this.pending=new AbortController();
+  await this.reload(op.signal);
+  this.style(this.entry.color,this.entry.opacity);
+ }
+ detail(pixels:number){
+  if(!this.dots||!this.group.visible)return;
+  const far=pixels*this.typicalSize<2.5;
+  this.dots.visible=far;this.cubes.visible=!far;
+ }
+ blocks(model:{positions:Float64Array;sizes:Float64Array;count:number;total?:number;colors?:Uint32Array;basis:ArrayLike<number>}){
+  this.blockCount=model.total??model.count;
+  this.box.makeEmpty();
+  if(!model.count)return;
+  const centers=model.count>=4096?new Float32Array(model.count*3):undefined;
+  const color=new T.Color();
+  this.colored=!!model.colors;
+  let sum=0;
   const b=model.basis,base=new T.Matrix4().set(b[0],b[3],b[6],0,b[1],b[4],b[7],0,b[2],b[5],b[8],0,0,0,0,1);
   const mesh=new T.InstancedMesh(new T.BoxGeometry(),new T.MeshLambertMaterial(),model.count);
   const mat=new T.Matrix4(),size=new T.Vector3();
@@ -64,8 +122,21 @@ export class SceneLayer {
    const j=i*3,p=model.positions;
    mat.copy(base).scale(size.fromArray(model.sizes,j)).setPosition(p[j]-this.origin[0],p[j+1]-this.origin[1],p[j+2]-this.origin[2]);
    mesh.setMatrixAt(i,mat);
+   if(model.colors)mesh.setColorAt(i,color.setHex(model.colors[i]));
+   if(centers){
+    centers[j]=mat.elements[12];centers[j+1]=mat.elements[13];centers[j+2]=mat.elements[14];
+    sum+=Math.max(size.x,size.y,size.z);
+   }
   }
   mesh.computeBoundingBox();this.box.union(mesh.boundingBox);this.group.add(mesh);
+  if(centers){
+   this.cubes=mesh;this.typicalSize=sum/model.count;
+   const g=new T.BufferGeometry();
+   g.setAttribute('position',new T.BufferAttribute(centers,3));
+   if(mesh.instanceColor)g.setAttribute('color',new T.BufferAttribute(mesh.instanceColor.array,3));
+   this.dots=new T.Points(g,new T.PointsMaterial({size:2,sizeAttenuation:false,vertexColors:this.colored}));
+   this.dots.visible=false;this.group.add(this.dots);
+  }
  }
  overview(data:DmOverview){
   this.blockCount=data.total;
@@ -83,11 +154,13 @@ export class SceneLayer {
  bounds(){return this.box.clone().translate(this.group.position);}
  style(color:string|undefined,opacity:number){
   for(const obj of this.group.children){
-   const m=obj.material;m.color.set(color??this.tint);m.opacity=opacity;m.transparent=opacity<1;m.depthWrite=!m.transparent;
+   const m=obj.material;m.color.set(color??(this.colored?'#ffffff':this.tint));m.opacity=opacity;m.transparent=opacity<1;m.depthWrite=!m.transparent;
   }
  }
- dispose(){
-  this.group.removeFromParent();
+ dispose(){this.pending?.abort();this.group.removeFromParent();this.release();}
+ private release(){
+  this.refund?.();this.refund=undefined;
   this.group.traverse((o:any)=>{if(o.parent===this.group)o.geometry?.dispose();o.material?.dispose();if(o.isInstancedMesh)o.dispose();});
+  this.group.clear();this.dots=this.cubes=undefined;
  }
 }

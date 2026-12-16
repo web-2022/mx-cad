@@ -1,5 +1,5 @@
 import {wireFile} from './datamine-overlay';
-import {largeDm} from './datamine-sectors';
+import {datamineHeader} from './datamine-reader';
 import {msrScene,msrTint,type NativeModel} from './msr-scene';
 import {expandArchives} from './project-rar';
 import {importSurface} from './dxf-surface-import';
@@ -566,6 +566,11 @@ project=new ProjectManager({
    const view=bim,operation=new AbortController(),layers:import('./scene-layer').SceneLayer[]=[];
    controller=operation;el('busy').hidden=false;controls();
    let faces=0,grouped=0;
+   const {GeometryReader}=await import('./scene-layer');
+   const decoder=new GeometryReader();
+   // Reserve room for the browser, the active model and GPU copies.
+   const memory=(navigator as Navigator & {deviceMemory?:number}).deviceMemory??4;
+   const budget={remaining:Math.floor(memory*1024**3/16)};
    const failed:string[]=[];
    try{
     for(const [i,e] of entries.entries()){
@@ -579,10 +584,13 @@ project=new ProjectManager({
        const surface=await importSurface(e.file,operation.signal,n=>progress(n+' %'));
        if(!surface)throw Error('Malla vacía');
        layer.native(surface.result);faces+=surface.report.triangles;
-      }else if(/\.dm$/i.test(e.file.name)&&e.file.size<=512*1024**2){
-       await layer.dm(operation.signal);
-      }else if(largeDm(e.file)){
-       await view.loadOverviewLayer(layer,operation.signal,progress);grouped++;
+      }else if(/\.dm$/i.test(e.file.name)){
+       const header=datamineHeader(await e.file.slice(0,4096).arrayBuffer(),e.file.size,true);
+       const {count}=datamineHeader(await e.file.slice(0,header.headerPages*header.page).arrayBuffer(),e.file.size);
+       layer.blockCount=count;
+       await layer.dm(operation.signal,decoder,budget,(signal,initial)=>
+        view.loadOverviewLayer(layer,signal,initial?progress:()=>{}));
+       if(layer.grouped)grouped++;
       }else if(models.has(e.id))layer.blocks(models.get(e.id)!);
       else if(docs.has(e.id)){
        const {prepareCadOverlay}=await import('./mixed-cad');
@@ -592,7 +600,7 @@ project=new ProjectManager({
        if(!native)throw Error('Sin geometría nativa');
        layer.native(native);faces+=report.triangles;
       }
-      if(layer.bounds().isEmpty())throw Error('Sin geometría visible');
+      if(!layer.blockCount&&layer.bounds().isEmpty())throw Error('Sin geometría visible');
       layers.push(layer);
      }catch(error){
       layer.dispose();
@@ -606,9 +614,9 @@ project=new ProjectManager({
     el('tab').textContent=el('context-name').textContent='Proyecto · Datamine';
     const total=view.sceneBlockCount();
     el('status').textContent=total.toLocaleString()+' bloques · '+(faces?faces.toLocaleString()+' triángulos · ':'')+(layers.length+1)+' archivos';
-    notice(failed.length?'No se pudieron representar — '+failed.join(' — '):'Archivos en coordenadas originales.'+(grouped?' Los DM grandes adicionales se muestran agrupados. Doble clic para consultar sus sectores.':''),!!failed.length);
+    notice(failed.length?'No se pudieron representar — '+failed.join(' — '):'Archivos en coordenadas originales.'+(grouped?' Se agruparon modelos según la memoria disponible. Activa un modelo para consultar sus datos.':''),!!failed.length);
    }catch(error){for(const layer of layers)layer.dispose();throw error;}
-   finally{controller=undefined;el('busy').hidden=true;controls();}
+   finally{decoder.close();controller=undefined;el('busy').hidden=true;controls();}
  },
  jointMsr:async entries=>{
    const operation=new AbortController();

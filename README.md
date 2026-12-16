@@ -114,7 +114,7 @@ copias de los archivos importados, referencias y ajustes, además de los archivo
 de dibujo nuevos. También
 se admite un proyecto que contenga únicamente dibujos nuevos.
 
-**Guardar proyecto** incluye hasta 2 GiB de originales en total. Desde 16 MiB,
+**Guardar proyecto** incluye los originales mientras el navegador pueda construir y guardar el paquete. Desde 16 MiB,
 el paquete usa el formato binario v3 con bloques de 8 MiB y verificación SHA-256.
 Los proyectos pequeños siguen usando v2. Se pueden abrir proyectos v1 y v2.
 
@@ -161,7 +161,7 @@ confirmados. Guarde `.mxproject` para continuar trabajando en otra sesión.
 
 Abre el `.dm` extraído directamente en **Cargar archivos**. A partir de 128 MiB, MX CAD abre automáticamente la vista general del archivo completo y lee el DM local por páginas. Usa **Ver sector cargado** si quieres consultar los registros en orden. Usa **Anterior**, **Siguiente** o **Ir al registro** para navegar por el orden del archivo, o **Buscar por coordenadas XYZ** para cargar centros de bloques dentro de un rango en coordenadas de mundo. La búsqueda puede recorrer el archivo completo y se puede cancelar. Si el rango supera la capacidad de un sector, **Siguiente** continúa la búsqueda.
 
-Los filtros, estadísticas y exportaciones CSV se aplican al sector cargado. En una escena Datamine, los DM secundarios de hasta 512 MiB se dibujan bloque por bloque. Para los que superan ese tamaño se usa la vista general agrupada. Para explorar sus sectores, haz doble clic sobre el archivo. El proyecto completo admite hasta 2 GiB de originales. Se admite el mismo formato DM heredado de 32 o 64 bits que utiliza el lector ordinario.
+Los filtros, estadísticas y exportaciones CSV se aplican al sector cargado. En escenas Datamine la memoria estimada del equipo y el número de bloques determinan qué modelos secundarios se muestran agrupados. El original se conserva. Se admite el mismo formato DM heredado de 32 o 64 bits que utiliza el lector ordinario.
 
 En **Vista general**, el visor recorre el DM completo y muestra hasta 12.000 grupos de bloques. Los colores indican la cantidad por grupo y las cajas muestran su extensión aproximada. Haz doble clic en un grupo para abrir sus bloques originales. Si hay más de un sector de detalle, usa **Siguiente**. Los filtros por atributos, las propiedades individuales y el CSV están disponibles en el detalle.
 
@@ -221,7 +221,9 @@ Los pares binarios pt.dm/tr.dm se leen en un proceso de trabajo como mallas inde
 
 En **Cargar archivos** selecciona tus modelos de bloques y las mallas, juntos o en varias cargas. También puedes abrir un ZIP con varios pares y modelos DM. Mantén juntos los dos archivos de cada par. Los archivos deben compartir coordenadas y unidades. MX CAD conserva las coordenadas de origen sin reproyección automática.
 
-Usa las casillas de **Archivos** para ocultar y mostrar cada modelo. Con clic derecho puedes ajustar la vista al archivo o quitarlo. Para cambiar color, brillo o transparencia, selecciona la malla. En un conjunto con DM grandes se activa el primer DM inferior a 128 MiB si existe. Los modelos secundarios se leen por páginas, sin cargar todas sus columnas en memoria. Para examinar otro, haz doble clic en su nombre y después elige **Volver a la escena del proyecto**. La capacidad depende de la memoria del navegador y de la GPU.
+Usa las casillas de **Archivos** para ocultar y mostrar cada modelo. Con clic derecho puedes ajustar la vista al archivo o quitarlo. Para cambiar color, brillo o transparencia, selecciona la malla. Selecciona un DM secundario y elige **Activar para filtros, leyenda y estadística** en Propiedades para trabajar en ese modelo dentro de la escena. Los DM secundarios se leen por páginas. En la vista detallada se aplican sus filtros y colores guardados. En los DM grandes la vista general trabaja con agrupaciones y la estadística corresponde al sector cargado.
+
+La carga, la apertura y la recuperación ya no tienen un límite fijo de modelos. En escenas Datamine con muchos bloques, al alejar la cámara se muestran puntos y al acercarla vuelven los sólidos. Ocultar un DM secundario libera su geometría. Al mostrarlo se vuelve a leer desde el archivo local. La capacidad depende de la memoria, la tarjeta gráfica y el espacio del navegador. Los límites de descompresión y de tamaño de los metadatos siguen vigentes. Para proyectos muy grandes conviene guardar un proyecto vinculado y conservar los archivos de origen.
 
 ### Menú Modelo de bloques
 

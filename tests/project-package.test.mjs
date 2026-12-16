@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {loadPackage,savePackage,portableLimit} from '../src/project-data.ts';
+import {loadPackage,savePackage} from '../src/project-data.ts';
 
 const entry=(file,id='model')=>({id,file,companions:[],resources:[],visible:true,opacity:.7,state:{view:{zoom:2}}});
 const ignore=()=>{};
@@ -30,9 +30,18 @@ test('linked files match by name, size and content even with identical names',as
  assert.equal(project.entries[1].file,b);
  assert.equal(project.entries[1].state.view.zoom,2);
 });
-test('small portable files stay compatible and oversize is rejected before reading',async()=>{
+test('small portable files stay compatible and invalid size is rejected before reading',async()=>{
  const legacy=await save([entry(new File(['ok'],'sample.dxf'))]);
  assert.equal(JSON.parse(legacy).version,2);
  assert.equal((await load(legacy)).linked,false);
- await assert.rejects(save([entry({size:portableLimit+1})]),/2 GiB/);
+ await assert.rejects(save([entry({size:Number.MAX_SAFE_INTEGER+1})]),/Tamaño/);
+});
+
+test('proyectos con más de mil modelos conservan archivos y modelo activo',async()=>{
+ const entries=Array.from({length:1001},(_,i)=>entry(new File(['hello'],'file'+i+'.dm'),i?String(i):'model'));
+ entries[800].dmPrimary=true;
+ const restored=await load(await save(entries));
+ assert.equal(restored.entries.length,1001);
+ assert.equal(restored.entries[800].dmPrimary,true);
+ assert.equal(restored.entries.at(-1).file.name,'file1000.dm');
 });
