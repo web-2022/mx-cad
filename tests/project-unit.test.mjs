@@ -15,3 +15,10 @@ test('version two preserves display hierarchy and selection while migrating vers
 test('CAD composition warns about undeclared units without inventing a scale',()=>{const a=entry('one'),b=entry('two'),d1=doc(),d2=doc();d2.header={};const joined=combineCad([{entry:a,doc:d1},{entry:b,doc:d2}]);assert.equal(joined.entities[1].insertionPoint.x,340000);assert.ok(joined.warnings.some(w=>w.includes('Unidades no declaradas')));});
 
 test('drawing-only projects retain named files and world-space points without imported assets',async()=>{const drawings=[{id:'draft',name:'Survey.dxf',visible:true,entities:[{id:'line',type:'LINE',points:[{x:350000,y:8400000,z:4500},{x:350005,y:8400010,z:4501}]}]}];const p=await readProject(await writeProject([],undefined,false,false,null,{selected:null,drawings}));assert.equal(p.entries.length,0);assert.deepEqual(JSON.parse(JSON.stringify(p.ui.drawings)),drawings);});
+test('large DWG entity lists combine without exceeding the JS argument limit',()=>{
+ const large=doc();
+ large.entities=Array.from({length:160000},(_,i)=>({type:'POINT',layer:'0',position:{x:i,y:0,z:1}}));
+ const scene=combineCad([{entry:entry('a','large.dwg'),doc:large},{entry:entry('b'),doc:doc()}]);
+ assert.equal(scene.entities.length,160001);
+ assert.equal(scene.entities[159999].position.x,159999);
+});

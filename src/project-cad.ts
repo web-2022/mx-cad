@@ -10,7 +10,7 @@ export function combineCad(entries:{entry:ProjectEntry;doc:CadDocument}[]):CadDo
   for(const[k,t]of Object.entries(doc.lineTypes??{}))lineTypes[prefix+k]={...t,name:prefix+t.name,handle:t.handle?prefix+t.handle:undefined};
   if(!layers[prefix+'0'])layers[prefix+'0']={name:prefix+'0',isVisible:true};
   for(const[k,b]of Object.entries(doc.blocks))blocks[prefix+k]={...b,name:prefix+k,entities:b.entities.map(e=>copy(e,true))};
-  entities.push(...doc.entities.map(e=>copy(e)));
+  for(const entity of doc.entities)entities.push(copy(entity));
  }
  return{...base,entities,blocks,layers,lineTypes,header:{...base.header,LTSCALE:1,CELTSCALE:1},raw:undefined,pages:undefined,savedView:undefined,metadata:{sceneTransformApplied:true,mxProjectComposite:true,mxSourceLayers:sourceLayers},warnings:[...unitWarnings,'Vista conjunta de Model en coordenadas originales. Se presupone un sistema de coordenadas común; no se reproyectan ni se centran archivos por separado. Las presentaciones se consultan en cada archivo.']};
 }

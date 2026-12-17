@@ -20,10 +20,9 @@ export async function readSurface(file:Blob, progress:(percent:number)=>void, ch
     function face(){
         if(paper)throw Error('La superficie contiene caras en espacio papel.');
         if(group!==layer||used+18>positions.length){flush();group=layer;}
-        if(meshes.length>=2048)throw Error('Demasiados grupos de caras para la vista de superficies.');
         for(let i=0;i<9;i++)if(!Number.isFinite(xyz[i]))throw Error('Coordenadas incompletas en la cara '+(faces+1));
         function triangle(a:number,b:number,c:number){
-            if(++triangles>4000000)throw Error('La superficie supera cuatro millones de triángulos.');
+            triangles++;
             for(const start of [a,b,c])for(let k=0;k<3;k++){
                 const n=xyz[start+k];
                 min[k]=Math.min(min[k],n);max[k]=Math.max(max[k],n);

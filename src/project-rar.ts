@@ -35,7 +35,6 @@ export async function expandArchives(files:File[],operation:AbortController){
    for(const file of files){
     const zip=/\.zip$/i.test(file.name);
     if(!/\.(rar|zip)$/i.test(file.name)){extracted.push(file);continue;}
-    if(!zip&&file.size>512*1024*1024)throw Error('El archivo comprimido excede 512 MiB.');
     const directory=zip?undefined:await (folder??=scratch().catch(()=>undefined));
     const group=await new Promise<File[]>((resolve,reject)=>{
      const worker=zip?new Worker(new URL('./zip-models.worker.ts',import.meta.url),{type:'module'}):new Worker(new URL('./rar-worker.ts',import.meta.url),{type:'module'});

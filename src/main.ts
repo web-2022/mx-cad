@@ -301,7 +301,6 @@ async function open(file: File,companions:File[]=[],state?:any) {
         await openBim(file,companions,state,surface);
         return;
       }
-      if(file.size>=512*1024*1024)throw Error('Para DXF de 512 MiB o más, separa las caras 3DFACE de las demás entidades.');
     }
     let source=file,msrReport:MsrReport|undefined;
     if(/\.msr%?$/i.test(file.name)){el('progress-text').textContent='Leyendo superficie nativa MineSight/MinePlan…';const imported=await importMsr(file,signal);if(imported.native){controller=undefined;await openBim(file,companions,state,{result:imported.native,report:imported.report});return;}source=imported.file!;msrReport=imported.report;}

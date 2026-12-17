@@ -78,7 +78,7 @@ export class ProjectManager {
 
     private surfaces=new WeakMap<File,import('./dxf-surface').Surface>();
     private get indexedCad(){
-        return this.entries.some(e=>this.infos.get(e.id)?.msr?.dxf)&&this.entries.some(e=>this.docs.has(e.id))
+        return this.entries.some(e=>this.infos.get(e.id)?.msr?.dxf)&&this.entries.length>1
             &&this.entries.every(e=>this.docs.has(e.id)||this.infos.get(e.id)?.msr?.dxf);
     }
     private async prepareTerrain(e:ProjectEntry){
@@ -260,7 +260,7 @@ export class ProjectManager {
             for (const file of models) {
                 const e: ProjectEntry = { id: crypto.randomUUID(), file, companions: /\.msr$/i.test(file.name)?[...companions,...files.filter(f=>pairedBackup(f)&&f.name.slice(0,-1).toLowerCase()===file.name.toLowerCase())]:companions, resources: [], state: null, visible: true, opacity: 1 };
                 e.expanded=previousIDs.size===0&&models.length===1&&/\.(dwg|dxf|msr%?)$/i.test(e.file.name);this.entries.push(e);
-                if(incoming.some(x=>/\.dwg$/i.test(x.file.name))&&/\.dxf$/i.test(file.name)&&file.size>=64*1024**2&&await this.prepareTerrain(e)){
+                if(incoming.length>1&&incoming.every(x=>/\.(dwg|dxf)$/i.test(x.file.name))&&/\.dxf$/i.test(file.name)&&file.size>=64*1024**2&&await this.prepareTerrain(e)){
                     e.opacity=.28;added.push(e);continue;
                 }
                 if(wireFile(file)){
@@ -417,7 +417,7 @@ export class ProjectManager {
                 return true;
             }
             const cad = this.entries.filter(e => /\.(dwg|dxf|msr%?)$/i.test(e.file.name)), blocks = this.entries.filter(e => /\.(dm|dmx|csv|txt|tsv)$/i.test(e.file.name));
-            if(cad.some(e=>/\.dwg$/i.test(e.file.name))){
+            if(cad.length>1&&cad.every(e=>/\.(dwg|dxf)$/i.test(e.file.name))){
                 for(const e of cad)if(/\.dxf$/i.test(e.file.name)&&e.file.size>=64*1024**2&&!this.infos.has(e.id)&&!this.docs.has(e.id))
                     await this.prepareTerrain(e);
             }
@@ -442,7 +442,10 @@ export class ProjectManager {
                     if(entry.opacity===1&&entry.visual?.alpha===undefined)entry.opacity=.28;
                     layers.push({entry,surface});
                 }
-                const doc=combineCad(drawings.map(entry=>({entry:{...entry,visible:true,color:undefined,opacity:1},doc:this.docs.get(entry.id)!})));
+                const doc:CadDocument=drawings.length?combineCad(drawings.map(entry=>({entry:{...entry,visible:true,color:undefined,opacity:1},doc:this.docs.get(entry.id)!}))):{
+                    format:'dxf',layers:{},blocks:{},entities:[],warnings:[],
+                    metadata:{mxProjectComposite:true,mxSourceLayers:{},mxTerrainOrigin:layers[0].surface.result.origin}
+                };
                 doc.metadata.mxProjectStyles=Object.fromEntries(drawings.map(e=>[e.id,{color:e.color,opacity:e.opacity}]));
                 this.adapter.combined(doc);
                 for(const e of drawings)if(!e.visible)this.adapter.fileVisibility?.(e.id,false);

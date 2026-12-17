@@ -20,3 +20,9 @@ test('leave mixed drawings to CAD and reject truncated geometry',async()=>{
     await assert.rejects(readSurface(file(face,false),()=>{}),/incompleto/);
     await assert.rejects(readSurface(file([0,'3DFACE',10,1]),()=>{}),/incompletas/);
 });
+test('keeps more than 2048 separate DXF face groups',async()=>{
+    const groups=Array.from({length:2050},(_,i)=>face.map(v=>v==='pit'?'pit'+i:v));
+    const surface=await readSurface(file(groups.flat()),()=>{});
+    assert.equal(surface.report.triangles,groups.length);
+    assert.equal(surface.result.meshes.at(-1).name,'pit2049');
+});
